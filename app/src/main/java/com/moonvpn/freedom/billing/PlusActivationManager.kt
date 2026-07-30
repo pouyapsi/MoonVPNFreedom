@@ -13,7 +13,6 @@ class PlusActivationManager(
         memoTag: String,
         transactionHash: String
     ): LicenseActivationResult {
-
         return withContext(Dispatchers.IO) {
             licenseService.verifyAndActivate(
                 memoTag = memoTag,

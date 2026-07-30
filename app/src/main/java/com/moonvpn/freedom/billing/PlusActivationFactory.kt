@@ -8,8 +8,6 @@ object PlusActivationFactory {
     fun create(
         service: LicenseService = LicenseServiceFactory.service
     ): PlusActivationManager {
-        return PlusActivationManager(
-            licenseService = service
-        )
+        return PlusActivationManager(service)
     }
 }

@@ -12,7 +12,6 @@ class PlusPaymentViewModelFactory(
     override fun <T : ViewModel> create(
         modelClass: Class<T>
     ): T {
-
         if (modelClass.isAssignableFrom(PlusPaymentViewModel::class.java)) {
             return PlusPaymentViewModel(
                 licenseService = licenseService
@@ -20,7 +19,7 @@ class PlusPaymentViewModelFactory(
         }
 
         throw IllegalArgumentException(
-            "Unknown ViewModel class: ${modelClass.name}"
+            "Unknown ViewModel: ${modelClass.name}"
         )
     }
 }

@@ -1,0 +1,10 @@
+package com.moonvpn.freedom.data.server
+
+data class ServerConnectionInfo(
+    val host: String,
+    val port: Int = 22,
+    val username: String,
+    val password: String,
+    val domain: String? = null,
+    val email: String? = null
+)

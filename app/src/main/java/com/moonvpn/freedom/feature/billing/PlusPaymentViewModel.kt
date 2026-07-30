@@ -2,9 +2,10 @@ package com.moonvpn.freedom.feature.billing
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.moonvpn.freedom.billing.TonPaymentManager
 import com.moonvpn.freedom.data.license.LicenseActivationResult
-import com.moonvpn.freedom.data.license.LicenseServiceFactory
 import com.moonvpn.freedom.data.license.LicenseService
+import com.moonvpn.freedom.data.license.LicenseServiceFactory
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,9 +30,9 @@ class PlusPaymentViewModel(
     val uiState: StateFlow<PlusPaymentUiState> =
         _uiState.asStateFlow()
 
-    fun setTransactionHash(value: String) {
+    fun setTransactionHash(hash: String) {
         _uiState.value = _uiState.value.copy(
-            transactionHash = value,
+            transactionHash = hash,
             errorMessage = null
         )
     }
@@ -52,7 +53,6 @@ class PlusPaymentViewModel(
         )
 
         viewModelScope.launch {
-
             when (
                 val result = licenseService.verifyAndActivate(
                     memoTag = state.memoTag,

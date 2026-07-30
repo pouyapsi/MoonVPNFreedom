@@ -1,37 +1,44 @@
 package com.moonvpn.freedom.data.repository
 
-import com.moonvpn.freedom.data.model.ServerInfo
+import com.moonvpn.freedom.data.server.RelayConnectionInfo
+import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.data.server.ServerSetupState
 
 object ServerRepository {
 
-    private var serverInfo: ServerInfo? = null
+    private var state = ServerSetupState()
 
-    fun saveServer(info: ServerInfo) {
-        serverInfo = info
+    fun getState(): ServerSetupState {
+        return state
     }
 
-    fun getServer(): ServerInfo? {
-        return serverInfo
-    }
-
-    fun updateRelay(
-        relayIp: String,
-        relayUsername: String,
-        relayPassword: String,
-        relayPort: Int
-    ) {
-        val current = serverInfo ?: return
-
-        serverInfo = current.copy(
-            hasRelay = true,
-            relayIp = relayIp,
-            relayUsername = relayUsername,
-            relayPassword = relayPassword,
-            relayPort = relayPort
+    fun setServer(server: ServerConnectionInfo) {
+        state = state.copy(
+            server = server
         )
     }
 
-    fun clearServer() {
-        serverInfo = null
+    fun setRelay(relay: RelayConnectionInfo) {
+        state = state.copy(
+            relay = relay,
+            relayEnabled = true
+        )
+    }
+
+    fun disableRelay() {
+        state = state.copy(
+            relayEnabled = false
+        )
+    }
+
+    fun clearRelay() {
+        state = state.copy(
+            relay = null,
+            relayEnabled = false
+        )
+    }
+
+    fun clear() {
+        state = ServerSetupState()
     }
 }
