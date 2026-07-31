@@ -12,7 +12,7 @@ class MarzbanInstallerAdapter(
     override suspend fun createBackup(
         server: ServerConnectionInfo
     ): PanelBackup {
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = """
                 set -eu
@@ -51,12 +51,32 @@ class MarzbanInstallerAdapter(
     override suspend fun install(
         server: ServerConnectionInfo
     ): PanelOperationResult {
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = """
                 set -eu
-                sudo bash -c "${'$'}(curl -fsSL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install
-            """.trimIndent()
+                log=/var/log/moonvpn-marzban-install.log
+                setsid bash -c "${'$'}(curl -fsSL https://github.com/Gozargah/Marzban-scripts/raw/master/marzban.sh)" @ install >"${'$'}log" 2>&1 &
+                installer_pid=${'$'}!
+                for attempt in ${'$'}(seq 1 180); do
+                  if command -v marzban >/dev/null 2>&1 &&
+                     test -f /opt/marzban/.env &&
+                     docker inspect -f '{{.State.Running}}' marzban-marzban-1 2>/dev/null | grep -qx true; then
+                    kill -TERM -- -"${'$'}installer_pid" 2>/dev/null || true
+                    wait "${'$'}installer_pid" 2>/dev/null || true
+                    exit 0
+                  fi
+                  if ! kill -0 "${'$'}installer_pid" 2>/dev/null; then
+                    wait "${'$'}installer_pid"
+                    exit ${'$'}?
+                  fi
+                  sleep 5
+                done
+                kill -TERM -- -"${'$'}installer_pid" 2>/dev/null || true
+                echo "Marzban installation timed out; see ${'$'}log" >&2
+                exit 1
+            """.trimIndent(),
+            timeoutSeconds = 930
         )
 
         return PanelOperationResult(
@@ -74,7 +94,7 @@ class MarzbanInstallerAdapter(
     override suspend fun verify(
         server: ServerConnectionInfo
     ): PanelOperationResult {
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = """
                 set -eu
@@ -117,7 +137,7 @@ class MarzbanInstallerAdapter(
             )
         }
 
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = """
                 set -eu

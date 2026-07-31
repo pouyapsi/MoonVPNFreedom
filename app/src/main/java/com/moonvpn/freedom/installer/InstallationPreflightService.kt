@@ -42,7 +42,7 @@ class InstallationPreflightService(
             printf 'disk_kb='; df -Pk / | awk 'NR==2 {print $4}'
         """.trimIndent()
 
-        val result = executor.executeDetailed(server, command)
+        val result = executor.executeDetailedAsRoot(server, command)
         if (!result.success) {
             return InstallationPreflightResult(
                 ready = false,
@@ -65,7 +65,7 @@ class InstallationPreflightService(
         val checks = listOf(
             "Operating system: ${values["os"] ?: "unknown"}",
             "Architecture: ${values["arch"] ?: "unknown"}",
-            "Root access: ${if (values["root"] == "0") "available" else "required"}",
+            "Administrative access: ${if (values["root"] == "0") "available" else "required"}",
             "Docker: ${if (values["docker"] == "yes") "installed" else "will be installed"}",
             "Free disk: ${values["disk_kb"] ?: "unknown"} KB"
         )
@@ -79,7 +79,7 @@ class InstallationPreflightService(
                 SetupFlowRepository.current().mode == SetupMode.MIGRATION,
             error =
                 when {
-                    !rootAvailable -> "Root access is required."
+                    !rootAvailable -> "Root or password-based sudo access is required."
                     !diskAvailable -> "At least 2 GB of free disk space is required."
                     else -> null
                 }

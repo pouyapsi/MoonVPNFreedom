@@ -6,8 +6,10 @@ import org.apache.sshd.client.channel.ClientChannel
 import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.session.ClientSession
 import java.io.ByteArrayOutputStream
+import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
 import java.time.Duration
+import java.util.Base64
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 
@@ -38,7 +40,8 @@ class SshCommandExecutor {
     suspend fun executeDetailed(
         server: ServerConnectionInfo,
         command: String,
-        timeoutSeconds: Long = 30
+        timeoutSeconds: Long = 30,
+        standardInput: String? = null
     ): SshCommandResult {
 
         val client =
@@ -76,6 +79,11 @@ class SshCommandExecutor {
                     )
 
                 try {
+                    if (standardInput != null) {
+                        channel.`in` = ByteArrayInputStream(
+                            standardInput.toByteArray(StandardCharsets.UTF_8)
+                        )
+                    }
 
                     channel.out =
                         stdout
@@ -147,6 +155,26 @@ class SshCommandExecutor {
         } finally {
             client.stop()
         }
+    }
+
+    suspend fun executeDetailedAsRoot(
+        server: ServerConnectionInfo,
+        command: String,
+        timeoutSeconds: Long = 30
+    ): SshCommandResult {
+        if (server.username == "root") {
+            return executeDetailed(server, command, timeoutSeconds)
+        }
+
+        val encodedCommand = Base64.getEncoder().encodeToString(
+            command.toByteArray(StandardCharsets.UTF_8)
+        )
+        return executeDetailed(
+            server = server,
+            command = "sudo -S -p '' bash -c 'echo $encodedCommand | base64 -d | bash'",
+            timeoutSeconds = timeoutSeconds,
+            standardInput = "${server.password}\n"
+        )
     }
 
     private fun authenticate(
