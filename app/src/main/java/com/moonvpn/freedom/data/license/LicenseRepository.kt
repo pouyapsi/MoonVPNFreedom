@@ -1,8 +1,26 @@
 package com.moonvpn.freedom.data.license
 
+import android.content.Context
+
 object LicenseRepository {
 
     private var state = LicenseState()
+    private var context: Context? = null
+
+    fun initialize(applicationContext: Context) {
+        context = applicationContext.applicationContext
+        val preferences = context!!.getSharedPreferences("license_state", Context.MODE_PRIVATE)
+        val plan = preferences.getString("plan", null)?.let {
+            runCatching { PlanType.valueOf(it) }.getOrNull()
+        } ?: return
+        state = LicenseState(
+            plan = plan,
+            active = preferences.getBoolean("active", false),
+            licenseId = preferences.getString("license_id", null),
+            expiresAt = preferences.getLong("expires_at", Long.MIN_VALUE)
+                .takeUnless { it == Long.MIN_VALUE }
+        )
+    }
 
     fun getState(): LicenseState {
         return state
@@ -33,6 +51,7 @@ object LicenseRepository {
             plan = PlanType.FREE,
             active = true
         )
+        persist()
     }
 
     fun activatePlus(
@@ -45,15 +64,28 @@ object LicenseRepository {
             licenseId = licenseId,
             expiresAt = expiresAt
         )
+        persist()
     }
 
     fun deactivate() {
         state = state.copy(
             active = false
         )
+        persist()
     }
 
     fun isPlus(): Boolean {
         return getStatus() == LicenseStatus.PLUS_ACTIVE
+    }
+
+    private fun persist() {
+        val editor = context?.getSharedPreferences("license_state", Context.MODE_PRIVATE)
+            ?.edit() ?: return
+        editor.putString("plan", state.plan.name)
+            .putBoolean("active", state.active)
+            .putString("license_id", state.licenseId)
+        if (state.expiresAt == null) editor.remove("expires_at")
+        else editor.putLong("expires_at", state.expiresAt!!)
+        editor.apply()
     }
 }

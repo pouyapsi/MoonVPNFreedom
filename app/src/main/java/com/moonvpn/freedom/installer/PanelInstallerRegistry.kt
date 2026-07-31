@@ -4,10 +4,10 @@ object PanelInstallerRegistry {
     private val adapters: Map<PanelType, PanelInstallerAdapter> =
         listOf(
             MarzbanInstallerAdapter(),
-            ScriptPanelInstallerAdapter(PanelSpecs.pasarGuard),
-            ScriptPanelInstallerAdapter(PanelSpecs.marzneshin),
-            ScriptPanelInstallerAdapter(PanelSpecs.hiddify),
-            ScriptPanelInstallerAdapter(PanelSpecs.threeXUi),
+            PasarGuardInstallerAdapter(),
+            MarzneshinInstallerAdapter(),
+            HiddifyInstallerAdapter(),
+            ThreeXUiInstallerAdapter(),
             ScriptPanelInstallerAdapter(PanelSpecs.remnawave),
             ScriptPanelInstallerAdapter(PanelSpecs.alirezaXUi)
         )
@@ -18,89 +18,6 @@ object PanelInstallerRegistry {
 }
 
 private object PanelSpecs {
-    val pasarGuard = ScriptPanelSpec(
-        panel = PanelType.PASARGUARD,
-        slug = "pasarguard",
-        backupPaths = listOf("/opt/pasarguard", "/var/lib/pasarguard"),
-        installCommand = """
-            curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh -o /tmp/pasarguard.sh
-            chmod 700 /tmp/pasarguard.sh
-            bash /tmp/pasarguard.sh install
-            rm -f /tmp/pasarguard.sh
-        """.trimIndent(),
-        verifyCommand = """
-            command -v pasarguard >/dev/null
-            test -f /opt/pasarguard/.env
-            test -d /var/lib/pasarguard
-            pasarguard status
-        """.trimIndent(),
-        restartCommand = "command -v pasarguard >/dev/null && pasarguard restart || true"
-    )
-
-    val marzneshin = ScriptPanelSpec(
-        panel = PanelType.MARZNESHIN,
-        slug = "marzneshin",
-        backupPaths = listOf(
-            "/etc/opt/marzneshin",
-            "/var/lib/marzneshin",
-            "/var/lib/marznode"
-        ),
-        installCommand = """
-            curl -fsSL https://raw.githubusercontent.com/marzneshin/marzneshin/master/script.sh \
-              | install -m 700 /dev/stdin /usr/local/bin/marzneshin
-            timeout 900 marzneshin install --database sqlite ||
-              test -f /etc/opt/marzneshin/docker-compose.yml
-        """.trimIndent(),
-        verifyCommand = """
-            command -v marzneshin >/dev/null
-            test -f /etc/opt/marzneshin/docker-compose.yml
-            marzneshin status
-        """.trimIndent(),
-        restartCommand = "command -v marzneshin >/dev/null && marzneshin restart --no-logs || true"
-    )
-
-    val hiddify = ScriptPanelSpec(
-        panel = PanelType.HIDDIFY,
-        slug = "hiddify",
-        backupPaths = listOf("/opt/hiddify-manager", "/opt/hiddify-config"),
-        installCommand = """
-            test "$( . /etc/os-release; printf '%s' "${'$'}ID" )" = ubuntu
-            test "$( . /etc/os-release; printf '%s' "${'$'}VERSION_ID" )" = 22.04
-            export CREATE_EASYSETUP_LINK=true
-            curl -fsSL https://i.hiddify.com/release -o /tmp/hiddify-install.sh
-            bash /tmp/hiddify-install.sh --no-gui
-            rm -f /tmp/hiddify-install.sh
-        """.trimIndent(),
-        verifyCommand = """
-            test -d /opt/hiddify-manager
-            (systemctl is-active --quiet hiddify-panel ||
-             docker ps --format '{{.Names}}' | grep -i hiddify)
-        """.trimIndent(),
-        restartCommand = """
-            if command -v hiddify >/dev/null 2>&1; then hiddify restart || true; fi
-            systemctl restart hiddify-panel 2>/dev/null || true
-        """.trimIndent()
-    )
-
-    val threeXUi = ScriptPanelSpec(
-        panel = PanelType.THREE_X_UI,
-        slug = "3x-ui",
-        backupPaths = listOf("/etc/x-ui", "/usr/local/x-ui"),
-        installCommand = """
-            curl -fsSL https://raw.githubusercontent.com/MHSanaei/3x-ui/master/install.sh \
-              -o /tmp/3x-ui-install.sh
-            chmod 700 /tmp/3x-ui-install.sh
-            bash /tmp/3x-ui-install.sh
-            rm -f /tmp/3x-ui-install.sh
-        """.trimIndent(),
-        verifyCommand = """
-            command -v x-ui >/dev/null
-            test -d /etc/x-ui
-            systemctl is-active --quiet x-ui
-        """.trimIndent(),
-        restartCommand = "systemctl restart x-ui 2>/dev/null || true"
-    )
-
     val remnawave = ScriptPanelSpec(
         panel = PanelType.REMNAWAVE,
         slug = "remnawave",

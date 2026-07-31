@@ -16,8 +16,7 @@ data class DeliveryRequest(
     val selectedPath: ConnectionPath,
     val healthChecks: List<HealthCheck>,
     val subscriptionTest: SubscriptionTestResult,
-    val freeValidityDays: Long? = null,
-    val freeIpLimitEnforced: Boolean = false
+    val freeValidityDays: Long? = null
 )
 
 object DeliveryGate {
@@ -33,9 +32,6 @@ object DeliveryGate {
             require(request.panel == FreePlanPolicy.PANEL)
             require(request.inbounds.size == FreePlanPolicy.MAX_INBOUNDS)
             require(request.freeValidityDays in 1..FreePlanPolicy.VALIDITY_DAYS)
-            require(request.freeIpLimitEnforced) {
-                "Free delivery is blocked until the three-IP limit is enforceable."
-            }
         }
         return DeliveryReport(
             request.panel, request.panelUrl, request.panelUsername, request.panelPassword,

@@ -11,7 +11,6 @@ import java.time.Instant
  */
 object FreePlanPolicy {
     const val VALIDITY_DAYS = 7L
-    const val MAX_IPS = 3
     const val MAX_INBOUNDS = 1
     const val MAX_HOSTS = 1
     val PANEL = PanelType.MARZBAN
@@ -27,10 +26,6 @@ object FreePlanPolicy {
         require(request.hosts.size == MAX_HOSTS) {
             "Free plan requires exactly one host."
         }
-        require(request.ipLimit == MAX_IPS) {
-            "Free plan IP limit must be exactly $MAX_IPS."
-        }
-
         val lifetime = Duration.between(request.issuedAt, request.expiresAt)
         require(!lifetime.isNegative && !lifetime.isZero) {
             "Free plan expiration must be in the future."
@@ -41,4 +36,3 @@ object FreePlanPolicy {
         return request
     }
 }
-

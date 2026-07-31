@@ -18,6 +18,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.installer.InstallationPreflightResult
@@ -45,6 +46,8 @@ fun InstallationPreflightScreen(navController: NavController) {
         mutableStateOf<List<InstallationTransactionEvent>>(emptyList())
     }
     var installationSucceeded by remember { mutableStateOf(false) }
+    var installedPanelUrl by remember { mutableStateOf<String?>(null) }
+    val uriHandler = LocalUriHandler.current
 
     if (confirmInstall) {
         AlertDialog(
@@ -78,6 +81,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                         if (panel == null || server == null) return@TextButton
                         installing = true
                         installationSucceeded = false
+                        installedPanelUrl = null
                         installationEvents = emptyList()
                         scope.launch {
                             val transaction = coordinator.install(
@@ -89,6 +93,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                                 }
                             )
                             installationSucceeded = transaction.success
+                            installedPanelUrl = transaction.panelUrl
                             installing = false
                         }
                     }
@@ -243,6 +248,24 @@ fun InstallationPreflightScreen(navController: NavController) {
         }
 
         if (installationSucceeded) {
+            installedPanelUrl?.let { panelUrl ->
+                Text(
+                    text = localText(
+                        fa = "آدرس ورود پنل Plus: $panelUrl",
+                        en = "Plus panel address: $panelUrl",
+                        ru = "Адрес панели Plus: $panelUrl",
+                        zh = "Plus 面板地址：$panelUrl"
+                    ),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 16.dp)
+                )
+                Button(
+                    onClick = { uriHandler.openUri(panelUrl) },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+                ) {
+                    Text(localText("باز کردن پنل", "Open panel", "Открыть панель", "打开面板"))
+                }
+            }
             Button(
                 onClick = { navController.navigate(Routes.DeliveryReport) },
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp)

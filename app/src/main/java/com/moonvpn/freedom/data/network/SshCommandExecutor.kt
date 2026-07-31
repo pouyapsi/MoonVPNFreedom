@@ -160,10 +160,11 @@ class SshCommandExecutor {
     suspend fun executeDetailedAsRoot(
         server: ServerConnectionInfo,
         command: String,
-        timeoutSeconds: Long = 30
+        timeoutSeconds: Long = 30,
+        standardInput: String? = null
     ): SshCommandResult {
         if (server.username == "root") {
-            return executeDetailed(server, command, timeoutSeconds)
+            return executeDetailed(server, command, timeoutSeconds, standardInput)
         }
 
         val encodedCommand = Base64.getEncoder().encodeToString(
@@ -171,9 +172,13 @@ class SshCommandExecutor {
         )
         return executeDetailed(
             server = server,
-            command = "sudo -S -p '' bash -c 'echo $encodedCommand | base64 -d | bash'",
+            command = "sudo -S -p '' bash -c 'eval \"\$(echo $encodedCommand | base64 -d)\"'",
             timeoutSeconds = timeoutSeconds,
-            standardInput = "${server.password}\n"
+            standardInput = buildString {
+                append(server.password)
+                append('\n')
+                if (standardInput != null) append(standardInput)
+            }
         )
     }
 

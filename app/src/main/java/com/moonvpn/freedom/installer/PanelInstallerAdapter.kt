@@ -12,7 +12,8 @@ data class PanelBackup(
 data class PanelOperationResult(
     val success: Boolean,
     val message: String,
-    val details: String = ""
+    val details: String = "",
+    val panelUrl: String? = null
 )
 
 interface PanelInstallerAdapter {

@@ -53,10 +53,10 @@ fun PlanScreen(navController: NavController) {
                 )
                 Text(
                     text = localText(
-                        fa = "مرزبان، یک Inbound، یک Host، حداکثر سه IP و اعتبار حداکثر هفت روز.",
-                        en = "Marzban, one inbound, one host, up to three IPs and seven days.",
-                        ru = "Marzban, один Inbound, один Host, до трёх IP и семи дней.",
-                        zh = "Marzban、一个 Inbound、一个 Host、最多三个 IP，有效期七天。"
+                        fa = "مرزبان، یک Inbound، یک Host، بدون محدودیت IP و با اعتبار هفت روز.",
+                        en = "Marzban, one inbound, one host, no IP limit and seven-day validity.",
+                        ru = "Marzban, один Inbound, один Host, без ограничения IP и сроком на семь дней.",
+                        zh = "Marzban、一个 Inbound、一个 Host、不限制 IP，有效期七天。"
                     ),
                     modifier = Modifier.padding(top = 8.dp)
                 )
@@ -107,12 +107,25 @@ fun PlanScreen(navController: NavController) {
                 ) {
                     Text(
                         localText(
-                            fa = "مشاهده امکانات Plus — ۴ TON",
-                            en = "View Plus features — 4 TON",
-                            ru = "Возможности Plus — 4 TON",
-                            zh = "查看 Plus 功能 — 4 TON"
+                            fa = "امکانات Plus — ماهانه ۴ TON",
+                            en = "Plus features — 4 TON / 30 days",
+                            ru = "Plus — 4 TON за 30 дней",
+                            zh = "Plus 功能 — 每 30 天 4 TON"
                         )
                     )
+                }
+                if (LicenseRepository.isPlus()) {
+                    OutlinedButton(
+                        onClick = { navController.navigate(Routes.ServerCleanup) },
+                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
+                    ) {
+                        Text(localText(
+                            "پاک‌سازی برنامه‌های سرور",
+                            "Clean server applications",
+                            "Очистить приложения сервера",
+                            "清理服务器应用"
+                        ))
+                    }
                 }
             }
         }

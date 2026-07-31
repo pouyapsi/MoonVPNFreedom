@@ -41,9 +41,9 @@ class DeliveryWorkflowTest {
         assertTrue(result.deleted)
     }
 
-    @Test(expected = IllegalArgumentException::class)
-    fun freeDeliveryFailsClosedWithoutRealIpEnforcement() {
-        DeliveryGate.createReport(
+    @Test
+    fun freeDeliveryDoesNotRequireIpEnforcement() {
+        val report = DeliveryGate.createReport(
             DeliveryRequest(
                 PlanType.FREE,
                 PanelType.MARZBAN,
@@ -54,10 +54,10 @@ class DeliveryWorkflowTest {
                 ConnectionPath.DIRECT,
                 listOf(HealthCheck("all", true)),
                 SubscriptionTestResult(true, true, true, true, "ok"),
-                freeValidityDays = 7,
-                freeIpLimitEnforced = false
+                freeValidityDays = 7
             )
         )
+        assertTrue(report.ready)
     }
 
     private fun quality(score: Double) = NetworkQualityTestResult(

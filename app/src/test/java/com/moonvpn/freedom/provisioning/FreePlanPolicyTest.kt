@@ -14,7 +14,7 @@ class FreePlanPolicyTest {
     private val clock = Clock.fixed(now, ZoneOffset.UTC)
 
     @Test
-    fun factoryLocksFreeRequestToSevenDaysAndThreeIps() {
+    fun factoryLocksFreeRequestToSevenDaysWithoutIpLimit() {
         val request = FreeProvisioningRequest.create(
             username = "moon_user",
             protocol = "vless",
@@ -23,7 +23,6 @@ class FreePlanPolicyTest {
             clock = clock
         )
 
-        assertEquals(3, request.ipLimit)
         assertEquals(1, request.inboundTags.size)
         assertEquals(1, request.hosts.size)
         assertEquals(PanelType.MARZBAN, request.panel)
@@ -43,7 +42,7 @@ class FreePlanPolicyTest {
     }
 
     @Test
-    fun provisioningFailsClosedWhenIpLimiterIsMissing() {
+    fun provisioningDoesNotRequireAnIpLimiter() {
         val result = FreeProvisioningService().prepare(
             request = validRequest(),
             capabilities = ProvisioningCapabilities(
@@ -55,7 +54,7 @@ class FreePlanPolicyTest {
             )
         )
 
-        assertTrue(result is FreeProvisioningResult.Blocked)
+        assertTrue(result is FreeProvisioningResult.Ready)
     }
 
     @Test
@@ -84,7 +83,6 @@ class FreePlanPolicyTest {
         hosts = setOf("vpn.example.com"),
         issuedAt = now,
         expiresAt = expiresAt,
-        ipLimit = 3,
         panel = PanelType.MARZBAN
     )
 }

@@ -12,7 +12,6 @@ class PanelCatalogTest {
         PanelCatalog.entries.forEach {
             assertTrue(it.capabilities.isNotEmpty())
             assertTrue(it.requirements.isNotEmpty())
-            assertTrue(it.limitations.isNotEmpty())
         }
     }
 

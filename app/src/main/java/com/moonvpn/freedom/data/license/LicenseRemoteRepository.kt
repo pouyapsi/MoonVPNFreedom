@@ -27,7 +27,8 @@ class LicenseRemoteRepository(
         val response = api.verifyPayment(
             PaymentVerificationRequest(
                 memoTag = memoTag,
-                transactionHash = transactionHash
+                transactionHash = transactionHash,
+                licenseId = LicenseRepository.getState().licenseId
             )
         )
 

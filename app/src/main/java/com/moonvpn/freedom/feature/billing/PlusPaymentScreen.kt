@@ -41,12 +41,12 @@ fun PlusPaymentScreen(
         )
 
         Text(
-            text = "Payment amount: 4 TON",
+            text = "Payment amount: 4 TON / 30 days",
             modifier = Modifier.padding(top = 16.dp)
         )
 
         Text(
-            text = "Send exactly 4 TON to:",
+            text = "Send exactly 4 TON for one 30-day Plus period:",
             modifier = Modifier.padding(top = 16.dp)
         )
 

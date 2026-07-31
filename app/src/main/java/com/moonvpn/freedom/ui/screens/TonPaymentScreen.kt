@@ -69,7 +69,7 @@ fun TonPaymentScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Price: 1.5 TON / Month",
+                    text = "Price: 4 TON / 30 days",
                     fontSize = 14.sp,
                     color = TonGold,
                     fontWeight = FontWeight.SemiBold

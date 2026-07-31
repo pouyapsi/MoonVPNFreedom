@@ -1,10 +1,10 @@
 package com.moonvpn.freedom.data.license
 
-import com.moonvpn.freedom.data.remote.FakeMoonVpnApi
+import com.moonvpn.freedom.data.remote.HttpMoonVpnApi
 
 object LicenseServiceFactory {
 
-    private val api = FakeMoonVpnApi()
+    private val api = HttpMoonVpnApi()
 
     private val remoteRepository = LicenseRemoteRepository(
         api = api

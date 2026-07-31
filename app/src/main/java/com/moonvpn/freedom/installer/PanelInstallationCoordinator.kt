@@ -21,7 +21,8 @@ data class InstallationTransactionEvent(
 data class InstallationTransactionResult(
     val success: Boolean,
     val events: List<InstallationTransactionEvent>,
-    val backupPath: String? = null
+    val backupPath: String? = null,
+    val panelUrl: String? = null
 )
 
 class PanelInstallationCoordinator {
@@ -48,7 +49,9 @@ class PanelInstallationCoordinator {
             port = savedServer.sshPort,
             username = savedServer.sshUsername,
             password = savedServer.sshPassword,
-            domain = savedServer.domain
+            domain = savedServer.domain,
+            panelUsername = savedServer.panelUsername,
+            panelPassword = savedServer.panelPassword
         )
         val events = mutableListOf<InstallationTransactionEvent>()
 
@@ -71,7 +74,7 @@ class PanelInstallationCoordinator {
                     if (backup.exists) {
                         "Backup created at ${backup.remoteArchive}."
                     } else {
-                        "No previous Marzban installation was found."
+                        "No previous ${panel.name} installation was found."
                     },
                     true
                 )
@@ -118,14 +121,15 @@ class PanelInstallationCoordinator {
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.COMPLETED,
-                    "Marzban installation transaction completed successfully.",
+                    "${panel.name} installation transaction completed successfully.",
                     true
                 )
             )
             InstallationTransactionResult(
                 success = true,
                 events = events,
-                backupPath = backup.remoteArchive
+                backupPath = backup.remoteArchive,
+                panelUrl = installation.panelUrl ?: panel.publicUrl(savedServer.domain)
             )
         } catch (error: Exception) {
             emit(
@@ -170,5 +174,17 @@ class PanelInstallationCoordinator {
             events = events,
             backupPath = backup.remoteArchive
         )
+    }
+}
+
+internal fun PanelType.publicUrl(domain: String): String? {
+    val host = domain.trim().trimEnd('/')
+    if (host.isBlank()) return null
+    val base = if (host.startsWith("https://")) host else "https://$host"
+    return when (this) {
+        PanelType.MARZBAN -> "$base/moon/"
+        PanelType.PASARGUARD -> "$base/pasarguard/"
+        PanelType.MARZNESHIN -> "$base/dashboard/"
+        else -> base
     }
 }

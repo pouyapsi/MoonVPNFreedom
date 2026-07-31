@@ -79,15 +79,49 @@ class MarzbanInstallerAdapter(
             timeoutSeconds = 930
         )
 
+        if (!result.success) {
+            return PanelOperationResult(
+                success = false,
+                message = "Marzban installation failed.",
+                details = result.error ?: result.stderr
+            )
+        }
+
+        val panelUsername = server.panelUsername
+        val panelPassword = server.panelPassword
+        val adminResult =
+            if (!panelUsername.isNullOrBlank() && !panelPassword.isNullOrBlank()) {
+                executor.executeDetailedAsRoot(
+                    server = server,
+                    command = """
+                        set -eu
+                        IFS= read -r panel_username
+                        IFS= read -r MARZBAN_ADMIN_PASSWORD
+                        export MARZBAN_ADMIN_PASSWORD
+                        docker exec -e MARZBAN_ADMIN_PASSWORD marzban-marzban-1 \
+                          marzban-cli admin create \
+                          --username "${'$'}panel_username" \
+                          --sudo \
+                          --telegram-id "" \
+                          --discord-webhook ""
+                    """.trimIndent(),
+                    standardInput = "$panelUsername\n$panelPassword\n"
+                )
+            } else {
+                null
+            }
+
         return PanelOperationResult(
-            success = result.success,
+            success = adminResult?.success ?: true,
             message =
-                if (result.success) {
-                    "Official Marzban installer completed."
+                if (adminResult == null) {
+                    "Official Marzban installer completed; panel credentials were not provided."
+                } else if (adminResult.success) {
+                    "Official Marzban installer completed and the panel administrator was created."
                 } else {
-                    "Marzban installation failed."
+                    "Marzban was installed, but panel administrator creation failed."
                 },
-            details = result.error ?: result.stderr
+            details = adminResult?.let { it.error ?: it.stderr } ?: ""
         )
     }
 

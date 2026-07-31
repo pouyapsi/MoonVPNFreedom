@@ -16,7 +16,7 @@ object PanelCatalog {
         PanelCatalogEntry(PanelType.MARZBAN, "Marzban",
             listOf("Xray", "REST API", "Multi-node", "VLESS / VMess / Trojan / Shadowsocks"),
             listOf("Linux VPS", "Domain and SSL"),
-            listOf("No reliable built-in concurrent-IP limit"), true),
+            emptyList(), true),
         PanelCatalogEntry(PanelType.PASARGUARD, "PasarGuard",
             listOf("Xray", "WireGuard", "Hysteria2", "REST API", "Multi-node"),
             listOf("Docker-capable Linux", "Domain and SSL"),

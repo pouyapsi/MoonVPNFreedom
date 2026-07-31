@@ -9,7 +9,7 @@
     <string name="plus">Плюс</string>
     <string name="plan_free_title">Бесплатно</string>
     <string name="plan_free_desc">Одно проверенное и оптимизированное VPN-подключение.</string>
-    <string name="plan_free_limit">Не более 3 IP-адресов</string>
+    <string name="plan_free_limit">Семь дней, без ограничения IP</string>
     <string name="btn_start_free">Начать бесплатно</string>
     <string name="plan_plus_title">Плюс</string>
     <string name="plan_plus_desc">Полное управление сервером и расширенные возможности.</string>

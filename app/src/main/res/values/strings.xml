@@ -12,7 +12,7 @@
     <!-- Plan -->
     <string name="plan_free_title">Free</string>
     <string name="plan_free_desc">One tested and optimized VPN connection.</string>
-    <string name="plan_free_limit">Limited to 3 IP addresses</string>
+    <string name="plan_free_limit">Seven days, without an IP limit</string>
     <string name="btn_start_free">Start Free</string>
 
     <string name="plan_plus_title">Plus</string>

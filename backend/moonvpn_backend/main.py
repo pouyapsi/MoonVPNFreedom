@@ -25,6 +25,8 @@ from pydantic import BaseModel, Field
 
 APP_VERSION = "0.1.0"
 FREE_VALIDITY_DAYS = 7
+PLUS_VALIDITY_DAYS = 30
+PLUS_PRICE_NANO_TON = 4_000_000_000
 PACKAGE_NAME = os.getenv("ANDROID_PACKAGE_NAME", "com.moonvpn.freedom")
 DB_PATH = Path(os.getenv("MOONVPN_DB_PATH", "/var/lib/moonvpn-backend/moonvpn.db"))
 MASTER_KEY = base64.urlsafe_b64decode(os.environ["MOONVPN_MASTER_KEY"])
@@ -162,6 +164,20 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL,
                 expires_at TEXT NOT NULL,
                 verified_at TEXT
+            );
+            CREATE TABLE IF NOT EXISTS plus_licenses (
+                id TEXT PRIMARY KEY,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS plus_payments (
+                transaction_hash TEXT PRIMARY KEY,
+                memo TEXT NOT NULL UNIQUE,
+                license_id TEXT NOT NULL,
+                amount_nano_ton INTEGER NOT NULL,
+                verified_at TEXT NOT NULL,
+                FOREIGN KEY (license_id) REFERENCES plus_licenses(id)
             );
             """
         )
@@ -452,6 +468,94 @@ def find_ton_payment(amount_nano: int, memo: str) -> str | None:
             continue
         return str(transaction.get("transaction_id", {}).get("hash", "")).strip() or None
     return None
+
+
+class PlusVerificationRequest(BaseModel):
+    memo_tag: str = Field(min_length=4, max_length=64)
+    transaction_hash: str = Field(min_length=8, max_length=256)
+    license_id: str | None = Field(default=None, max_length=64)
+
+
+class PlusLicenseResponse(BaseModel):
+    license_id: str
+    plan: str = "plus"
+    active: bool = True
+    expires_at: int
+
+
+class PlusVerificationResponse(BaseModel):
+    verified: bool
+    license: PlusLicenseResponse | None = None
+    message: str | None = None
+
+
+def verify_exact_ton_transaction(transaction_hash: str, memo: str) -> bool:
+    response = requests.get(
+        "https://toncenter.com/api/v2/getTransactions",
+        params={"address": TON_WALLET, "limit": 100, "archival": "true"},
+        timeout=15,
+        headers={"Accept": "application/json", "User-Agent": "MoonVPN-Freedom/1.0"},
+    )
+    response.raise_for_status()
+    for transaction in response.json().get("result", []):
+        current_hash = str(transaction.get("transaction_id", {}).get("hash", "")).strip()
+        incoming = transaction.get("in_msg") or {}
+        if not hmac.compare_digest(current_hash, transaction_hash.strip()):
+            continue
+        return (
+            str(incoming.get("message", "")).strip() == memo.strip()
+            and int(incoming.get("value", 0)) == PLUS_PRICE_NANO_TON
+        )
+    return False
+
+
+@app.post("/v1/plus/verify", response_model=PlusVerificationResponse)
+def verify_plus_payment(request: PlusVerificationRequest) -> PlusVerificationResponse:
+    memo = request.memo_tag.strip().upper()
+    tx_hash = request.transaction_hash.strip()
+    with db() as connection:
+        used = connection.execute(
+            "SELECT license_id FROM plus_payments WHERE transaction_hash=? OR memo=?",
+            (tx_hash, memo),
+        ).fetchone()
+        if used:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Payment was already used.")
+    try:
+        verified = verify_exact_ton_transaction(tx_hash, memo)
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "TON verification unavailable.")
+    if not verified:
+        return PlusVerificationResponse(verified=False, message="No exact 4 TON payment was found.")
+
+    now = utc_now()
+    with db() as connection:
+        current = None
+        if request.license_id:
+            current = connection.execute(
+                "SELECT * FROM plus_licenses WHERE id=?", (request.license_id,)
+            ).fetchone()
+        license_id = current["id"] if current else str(uuid.uuid4())
+        base = max(datetime.fromisoformat(current["expires_at"]), now) if current else now
+        expires = base + timedelta(days=PLUS_VALIDITY_DAYS)
+        if current:
+            connection.execute(
+                "UPDATE plus_licenses SET expires_at=?, updated_at=? WHERE id=?",
+                (expires.isoformat(), now.isoformat(), license_id),
+            )
+        else:
+            connection.execute(
+                "INSERT INTO plus_licenses (id, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?)",
+                (license_id, expires.isoformat(), now.isoformat(), now.isoformat()),
+            )
+        connection.execute(
+            "INSERT INTO plus_payments VALUES (?, ?, ?, ?, ?)",
+            (tx_hash, memo, license_id, PLUS_PRICE_NANO_TON, now.isoformat()),
+        )
+    return PlusVerificationResponse(
+        verified=True,
+        license=PlusLicenseResponse(license_id=license_id, expires_at=int(expires.timestamp() * 1000)),
+        message="Plus activated for 30 days.",
+    )
 
 
 @app.post("/v1/store/orders/{order_id}/verify", response_model=PurchaseOrderResponse)

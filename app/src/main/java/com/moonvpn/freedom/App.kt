@@ -1,6 +1,7 @@
 package com.moonvpn.freedom
 
 import android.app.Application
+import com.moonvpn.freedom.data.license.LicenseRepository
 
 class App : Application() {
 
@@ -12,6 +13,8 @@ class App : Application() {
     }
 
     private fun initializeApp() {
+
+        LicenseRepository.initialize(this)
 
         // TODO
         // Language

@@ -11,7 +11,6 @@ data class FreeProvisioningRequest(
     val hosts: Set<String>,
     val issuedAt: Instant,
     val expiresAt: Instant,
-    val ipLimit: Int,
     val panel: PanelType
 ) {
     companion object {
@@ -31,7 +30,6 @@ data class FreeProvisioningRequest(
                     hosts = setOf(host),
                     issuedAt = now,
                     expiresAt = FreePlanPolicy.expiresAt(clock),
-                    ipLimit = FreePlanPolicy.MAX_IPS,
                     panel = FreePlanPolicy.PANEL
                 )
             )
@@ -42,8 +40,7 @@ data class FreeProvisioningRequest(
 enum class ProvisioningCapability {
     USER_EXPIRATION,
     SINGLE_INBOUND,
-    SINGLE_HOST,
-    IP_LIMIT
+    SINGLE_HOST
 }
 
 data class ProvisioningCapabilities(
@@ -64,6 +61,9 @@ sealed interface FreeProvisioningResult {
         val expireUnixSeconds: Long
     ) : FreeProvisioningResult
 
+    data class Provisioned(
+        val user: MarzbanProvisionedUser
+    ) : FreeProvisioningResult
+
     data class Blocked(val reason: String) : FreeProvisioningResult
 }
-

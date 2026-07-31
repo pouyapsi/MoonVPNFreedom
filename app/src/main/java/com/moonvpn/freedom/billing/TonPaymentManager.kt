@@ -8,6 +8,7 @@ object TonPaymentManager {
         "UQDkEMtTVrL9RjaWEdANbp3cSVqLhKFcGRrUPOOuDa2YYk9u"
 
     const val PLUS_TIER_PRICE_TON = 4.0
+    const val PLUS_VALIDITY_DAYS = 30
 
     fun generateUniqueMemoTag(): String {
         return UUID.randomUUID()

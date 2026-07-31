@@ -6,5 +6,7 @@ data class ServerConnectionInfo(
     val username: String,
     val password: String,
     val domain: String? = null,
-    val email: String? = null
+    val email: String? = null,
+    val panelUsername: String? = null,
+    val panelPassword: String? = null
 )

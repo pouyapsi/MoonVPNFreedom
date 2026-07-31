@@ -27,7 +27,7 @@ class ScriptPanelInstallerAdapter(
         val pathChecks = spec.backupPaths.joinToString("\n") { path ->
             """[ -e "$path" ] && paths="${'$'}paths ${path.removePrefix("/")}" """
         }
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             timeoutSeconds = 300,
             command = """
@@ -59,7 +59,7 @@ class ScriptPanelInstallerAdapter(
 
     override suspend fun install(server: ServerConnectionInfo): PanelOperationResult {
         val command = renderInstallCommand(server)
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = "set -eu\n$command",
             timeoutSeconds = spec.installTimeoutSeconds
@@ -81,7 +81,7 @@ class ScriptPanelInstallerAdapter(
     }
 
     override suspend fun verify(server: ServerConnectionInfo): PanelOperationResult {
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             command = "set -eu\n${spec.verifyCommand}",
             timeoutSeconds = 120
@@ -106,7 +106,7 @@ class ScriptPanelInstallerAdapter(
         if (!pattern.matches(archive)) {
             return PanelOperationResult(false, "Backup archive path failed validation.")
         }
-        val result = executor.executeDetailed(
+        val result = executor.executeDetailedAsRoot(
             server = server,
             timeoutSeconds = 300,
             command = """

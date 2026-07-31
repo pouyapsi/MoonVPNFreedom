@@ -25,6 +25,7 @@ import com.moonvpn.freedom.feature.setup.BackupUploadScreen
 import com.moonvpn.freedom.feature.setup.InboundSelectionScreen
 import com.moonvpn.freedom.feature.delivery.DeliveryReportScreen
 import com.moonvpn.freedom.ui.screens.BuyVpsScreen
+import com.moonvpn.freedom.feature.maintenance.ServerCleanupScreen
 
 object Routes {
 
@@ -51,6 +52,7 @@ object Routes {
     const val InstallationPreflight = "installation_preflight"
     const val DeliveryReport = "delivery_report"
     const val InfrastructureStore = "infrastructure_store"
+    const val ServerCleanup = "server_cleanup"
 }
 
 @Composable
@@ -166,6 +168,9 @@ fun Navigation(
                 onBackClick = navController::popBackStack,
                 onOrderSubmitted = navController::popBackStack
             )
+        }
+        composable(Routes.ServerCleanup) {
+            ServerCleanupScreen(onBack = navController::popBackStack)
         }
     }
 }
