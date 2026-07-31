@@ -4,7 +4,7 @@ import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.apache.sshd.client.SshClient
-import org.apache.sshd.client.channel.ChannelExec
+import org.apache.sshd.client.channel.ClientChannelEvent
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.time.Duration
@@ -48,8 +48,8 @@ class SshCommandRepositoryImpl : SshCommandRepository {
                         .verify(Duration.ofSeconds(10))
 
                     channel.waitFor(
-                        setOf(ChannelExec.CLOSED),
-                        Duration.ofSeconds(30).toMillis()
+                        setOf(ClientChannelEvent.CLOSED),
+                        Duration.ofSeconds(30)
                     )
 
                     SshCommandResult(

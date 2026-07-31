@@ -19,10 +19,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
-import com.moonvpn.freedom.data.model.ServerInfo
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.data.ssh.SshClient
-import com.moonvpn.freedom.data.ssh.SshConnectionResult
+import com.moonvpn.freedom.navigation.Routes
+import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -32,17 +32,13 @@ fun ConnectionCheckScreen(
 ) {
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
-
-    
-    val sshClient = remember {
-        SshClient()
-    }
+    var connectionSucceeded by remember { mutableStateOf(false) }
+    val sshClient = remember { SshClient() }
 
     LaunchedEffect(checking) {
         if (!checking) return@LaunchedEffect
 
         val server = ServerRepository.getServer()
-
         if (server == null) {
             result = "اطلاعات سرور پیدا نشد."
             checking = false
@@ -53,14 +49,14 @@ fun ConnectionCheckScreen(
             sshClient.testConnection(server)
         }
 
-        result = when (connectionResult) {
-            is SshConnectionResult.Success ->
+        result =
+            if (connectionResult.success) {
+                connectionSucceeded = true
                 "اتصال SSH با موفقیت برقرار شد."
-
-            is SshConnectionResult.Failed ->
-                "اتصال برقرار نشد:\n${connectionResult.message}"
-        }
-
+            } else {
+                connectionSucceeded = false
+                "اتصال SSH برقرار نشد:\n${connectionResult.message}"
+            }
         checking = false
     }
 
@@ -71,33 +67,27 @@ fun ConnectionCheckScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-
+        WizardBackButton(navController::popBackStack)
         Text(
             text = "بررسی اتصال سرور",
             style = MaterialTheme.typography.headlineSmall
         )
-
         Text(
             text = "برنامه ابتدا دسترسی SSH سرور را بررسی می‌کند.",
             modifier = Modifier.padding(top = 8.dp)
         )
 
         if (checking) {
-
-            CircularProgressIndicator(
-                modifier = Modifier.padding(top = 24.dp)
-            )
-
+            CircularProgressIndicator(modifier = Modifier.padding(top = 24.dp))
             Text(
-                text = "در حال بررسی...",
+                text = "در حال بررسی…",
                 modifier = Modifier.padding(top = 16.dp)
             )
-
         } else {
-
             Button(
                 onClick = {
                     result = null
+                    connectionSucceeded = false
                     checking = true
                 },
                 modifier = Modifier
@@ -113,6 +103,19 @@ fun ConnectionCheckScreen(
                 text = it,
                 modifier = Modifier.padding(top = 24.dp)
             )
+        }
+
+        if (connectionSucceeded) {
+            Button(
+                onClick = {
+                    navController.navigate(Routes.SetupMode)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp)
+            ) {
+                Text("ادامه")
+            }
         }
     }
 }

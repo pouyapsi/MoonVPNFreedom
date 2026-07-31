@@ -5,6 +5,18 @@ plugins {
 }
 
 android {
+    val releaseStoreFile = providers.environmentVariable("MOONVPN_KEYSTORE_FILE")
+    val releaseStorePassword = providers.environmentVariable("MOONVPN_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = providers.environmentVariable("MOONVPN_KEY_ALIAS")
+    val releaseKeyPassword = providers.environmentVariable("MOONVPN_KEY_PASSWORD")
+    val releaseSigningAvailable =
+        listOf(
+            releaseStoreFile,
+            releaseStorePassword,
+            releaseKeyAlias,
+            releaseKeyPassword
+        ).all { it.isPresent }
+
 packaging {
     resources {
         excludes += "/META-INF/DEPENDENCIES"
@@ -23,15 +35,34 @@ packaging {
         minSdk = 26
         targetSdk = 36
 
-        versionCode = 1
-        versionName = "1.0"
+        versionCode =
+            providers.environmentVariable("MOONVPN_VERSION_CODE")
+                .orNull?.toIntOrNull() ?: 1
+        versionName =
+            providers.environmentVariable("MOONVPN_VERSION_NAME")
+                .orNull ?: "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
         release {
-            isMinifyEnabled = false
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            if (releaseSigningAvailable) {
+                signingConfig = signingConfigs.create("moonVpnRelease") {
+                    storeFile = file(releaseStoreFile.get())
+                    storePassword = releaseStorePassword.get()
+                    keyAlias = releaseKeyAlias.get()
+                    keyPassword = releaseKeyPassword.get()
+                }
+            }
 
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

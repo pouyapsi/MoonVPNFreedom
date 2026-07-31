@@ -1,44 +1,58 @@
 package com.moonvpn.freedom.data.repository
 
-import com.moonvpn.freedom.data.server.RelayConnectionInfo
-import com.moonvpn.freedom.data.server.ServerConnectionInfo
-import com.moonvpn.freedom.data.server.ServerSetupState
+import com.moonvpn.freedom.data.model.ServerInfo
 
+/**
+ * In-memory compatibility store used by the current Compose wizard.
+ * SSH passwords must not be written to ordinary preferences or backups.
+ */
 object ServerRepository {
+    private var server: ServerInfo? = null
 
-    private var state = ServerSetupState()
-
-    fun getState(): ServerSetupState {
-        return state
+    fun saveServer(value: ServerInfo) {
+        server = value
     }
 
-    fun setServer(server: ServerConnectionInfo) {
-        state = state.copy(
-            server = server
-        )
-    }
+    fun getServer(): ServerInfo? = server
 
-    fun setRelay(relay: RelayConnectionInfo) {
-        state = state.copy(
-            relay = relay,
-            relayEnabled = true
+    fun updateRelay(
+        relayIp: String,
+        relayUsername: String,
+        relayPassword: String,
+        relayPort: Int
+    ) {
+        val current = checkNotNull(server) {
+            "Main server must be saved before relay configuration."
+        }
+
+        server = current.copy(
+            hasRelay = true,
+            relayIp = relayIp,
+            relayUsername = relayUsername,
+            relayPassword = relayPassword,
+            relayPort = relayPort
         )
     }
 
     fun disableRelay() {
-        state = state.copy(
-            relayEnabled = false
-        )
-    }
-
-    fun clearRelay() {
-        state = state.copy(
-            relay = null,
-            relayEnabled = false
+        server = server?.copy(
+            hasRelay = false,
+            relayIp = "",
+            relayUsername = "",
+            relayPassword = "",
+            relayPort = 22
         )
     }
 
     fun clear() {
-        state = ServerSetupState()
+        server = null
+    }
+
+    fun clearSecrets() {
+        server = server?.copy(
+            sshPassword = "",
+            panelPassword = "",
+            relayPassword = ""
+        )
     }
 }

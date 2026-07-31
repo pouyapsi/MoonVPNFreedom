@@ -11,10 +11,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.moonvpn.freedom.data.license.LicenseServiceFactory
+import com.moonvpn.freedom.localization.localText
 
 @Composable
 fun PlusPaymentRoute(
@@ -30,9 +32,10 @@ fun PlusPaymentRoute(
 
     val state by viewModel.uiState.collectAsState()
 
-    if (state.verified) {
-        onActivated()
-        return
+    LaunchedEffect(state.verified) {
+        if (state.verified) {
+            onActivated()
+        }
     }
 
     Column(
@@ -44,17 +47,32 @@ fun PlusPaymentRoute(
         Text("Moon VPN Freedom Plus")
 
         Text(
-            text = "Amount: ${state.amountTon} TON",
+            text = localText(
+                "مبلغ: ${state.amountTon} TON",
+                "Amount: ${state.amountTon} TON",
+                "Сумма: ${state.amountTon} TON",
+                "金额：${state.amountTon} TON"
+            ),
             modifier = Modifier.padding(top = 12.dp)
         )
 
         Text(
-            text = "Wallet: ${state.walletAddress}",
+            text = localText(
+                "کیف پول: ${state.walletAddress}",
+                "Wallet: ${state.walletAddress}",
+                "Кошелёк: ${state.walletAddress}",
+                "钱包：${state.walletAddress}"
+            ),
             modifier = Modifier.padding(top = 12.dp)
         )
 
         Text(
-            text = "Payment tag: ${state.memoTag}",
+            text = localText(
+                "تگ پرداخت: ${state.memoTag}",
+                "Payment tag: ${state.memoTag}",
+                "Комментарий платежа: ${state.memoTag}",
+                "付款备注：${state.memoTag}"
+            ),
             modifier = Modifier.padding(top = 12.dp)
         )
 
@@ -62,7 +80,14 @@ fun PlusPaymentRoute(
             value = state.transactionHash,
             onValueChange = viewModel::setTransactionHash,
             label = {
-                Text("Transaction Hash")
+                Text(
+                    localText(
+                        "هش تراکنش",
+                        "Transaction hash",
+                        "Хеш транзакции",
+                        "交易哈希"
+                    )
+                )
             },
             singleLine = true,
             modifier = Modifier.padding(top = 20.dp)
@@ -77,7 +102,14 @@ fun PlusPaymentRoute(
             if (state.isVerifying) {
                 CircularProgressIndicator()
             } else {
-                Text("Verify Payment")
+                Text(
+                    localText(
+                        "بررسی پرداخت",
+                        "Verify payment",
+                        "Проверить платёж",
+                        "验证付款"
+                    )
+                )
             }
         }
 

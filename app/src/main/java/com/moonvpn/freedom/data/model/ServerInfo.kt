@@ -6,6 +6,9 @@ data class ServerInfo(
     val sshUsername: String = "",
     val sshPassword: String = "",
     val sshPort: Int = 22,
+    val sslEmail: String = "",
+    val panelUsername: String = "",
+    val panelPassword: String = "",
 
     val hasRelay: Boolean = false,
     val relayIp: String = "",

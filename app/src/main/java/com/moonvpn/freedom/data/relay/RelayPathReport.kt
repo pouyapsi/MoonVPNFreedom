@@ -1,8 +1,8 @@
 package com.moonvpn.freedom.data.relay
 
-import com.moonvpn.freedom.data.network.NetworkQualityResult
+import com.moonvpn.freedom.data.network.NetworkQualityTestResult
 
 data class RelayPathReport(
     val relayToServer: RelayServerPathResult,
-    val clientToRelay: NetworkQualityResult
+    val clientToRelay: NetworkQualityTestResult
 )

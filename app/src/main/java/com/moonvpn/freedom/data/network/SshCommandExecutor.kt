@@ -7,6 +7,7 @@ import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.session.ClientSession
 import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
+import java.time.Duration
 import java.util.EnumSet
 import java.util.concurrent.TimeUnit
 
@@ -36,7 +37,8 @@ class SshCommandExecutor {
 
     suspend fun executeDetailed(
         server: ServerConnectionInfo,
-        command: String
+        command: String,
+        timeoutSeconds: Long = 30
     ): SshCommandResult {
 
         val client =
@@ -48,7 +50,7 @@ class SshCommandExecutor {
 
             val session =
                 client.connect(
-                    server.sshUser,
+                    server.username,
                     server.host,
                     server.port
                 )
@@ -59,7 +61,7 @@ class SshCommandExecutor {
 
                 authenticate(
                     session = session,
-                    password = server.sshPassword
+                    password = server.password
                 )
 
                 val stdout =
@@ -92,8 +94,7 @@ class SshCommandExecutor {
                             ClientChannelEvent.CLOSED,
                             ClientChannelEvent.EOF
                         ),
-                        30,
-                        TimeUnit.SECONDS
+                        Duration.ofSeconds(timeoutSeconds)
                     )
 
                     val exitCode =
@@ -111,11 +112,16 @@ class SshCommandExecutor {
 
                     SshCommandResult(
                         success =
-                            exitCode == null ||
-                                exitCode == 0,
+                            exitCode == 0,
                         exitCode = exitCode,
                         stdout = output,
-                        stderr = error
+                        stderr = error,
+                        error =
+                            if (exitCode == null) {
+                                "SSH command timed out after $timeoutSeconds seconds."
+                            } else {
+                                null
+                            }
                     )
 
                 } finally {

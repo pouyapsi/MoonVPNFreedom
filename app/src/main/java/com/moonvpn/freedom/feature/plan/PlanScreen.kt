@@ -1,11 +1,10 @@
 package com.moonvpn.freedom.feature.plan
-import com.moonvpn.freedom.navigation.Routes
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
@@ -15,11 +14,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.moonvpn.freedom.data.license.LicenseRepository
+import com.moonvpn.freedom.navigation.Routes
+import com.moonvpn.freedom.localization.localText
 
 @Composable
-fun PlanScreen(
-    navController: NavController
-) {
+fun PlanScreen(navController: NavController) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -27,38 +27,56 @@ fun PlanScreen(
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Choose Your Plan",
+            text = localText(
+                fa = "انتخاب پلن",
+                en = "Choose a plan",
+                ru = "Выберите тариф",
+                zh = "选择方案"
+            ),
             style = MaterialTheme.typography.headlineMedium
         )
-
         Text(
-            text = "انتخاب نوع استفاده",
+            text = localText(
+                fa = "امکانات موردنیاز خود را انتخاب کنید.",
+                en = "Choose the features you need.",
+                ru = "Выберите необходимые возможности.",
+                zh = "选择您需要的功能。"
+            ),
             modifier = Modifier.padding(top = 8.dp, bottom = 24.dp)
         )
 
-        Card(
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp)
-            ) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "Free",
+                    localText(fa = "رایگان", en = "Free", ru = "Бесплатно", zh = "免费"),
                     style = MaterialTheme.typography.titleLarge
                 )
-
                 Text(
-                    text = "One tested and optimized VPN connection.",
+                    text = localText(
+                        fa = "مرزبان، یک Inbound، یک Host، حداکثر سه IP و اعتبار حداکثر هفت روز.",
+                        en = "Marzban, one inbound, one host, up to three IPs and seven days.",
+                        ru = "Marzban, один Inbound, один Host, до трёх IP и семи дней.",
+                        zh = "Marzban、一个 Inbound、一个 Host、最多三个 IP，有效期七天。"
+                    ),
                     modifier = Modifier.padding(top = 8.dp)
                 )
-
                 Button(
-    onClick = {
-        navController.navigate(Routes.ServerAvailability)
-    },
-                    modifier = Modifier.padding(top = 16.dp)
+                    onClick = {
+                        LicenseRepository.setFree()
+                        navController.navigate(Routes.ServerAvailability)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp)
                 ) {
-                    Text("Continue with Free")
+                    Text(
+                        localText(
+                            fa = "ادامه با پلن رایگان",
+                            en = "Continue with Free",
+                            ru = "Продолжить бесплатно",
+                            zh = "继续使用免费方案"
+                        )
+                    )
                 }
             }
         }
@@ -68,26 +86,33 @@ fun PlanScreen(
                 .fillMaxWidth()
                 .padding(top = 16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp)
-            ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Plus", style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = "Plus",
-                    style = MaterialTheme.typography.titleLarge
-                )
-
-                Text(
-                    text = "Full server management and advanced features.",
+                    text = localText(
+                        fa = "مدیریت کامل، Relay، مهاجرت، پنل‌ها و Inboundهای پیشرفته.",
+                        en = "Full management, relay, migration, panels and advanced inbounds.",
+                        ru = "Полное управление, Relay, миграция, панели и расширенные Inbound.",
+                        zh = "完整管理、Relay、迁移、面板和高级 Inbound。"
+                    ),
                     modifier = Modifier.padding(top = 8.dp)
                 )
-
                 OutlinedButton(
                     onClick = {
-                        // TON payment will be connected later.
+                        navController.navigate(Routes.PlusBenefits)
                     },
-                    modifier = Modifier.padding(top = 16.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 16.dp)
                 ) {
-                    Text("Plus — 4 TON")
+                    Text(
+                        localText(
+                            fa = "مشاهده امکانات Plus — ۴ TON",
+                            en = "View Plus features — 4 TON",
+                            ru = "Возможности Plus — 4 TON",
+                            zh = "查看 Plus 功能 — 4 TON"
+                        )
+                    )
                 }
             }
         }

@@ -14,6 +14,17 @@ import com.moonvpn.freedom.feature.wizard.WelcomeScreen
 import com.moonvpn.freedom.ui.screens.ServerSetupScreen
 import com.moonvpn.freedom.feature.relay.RelayChoiceScreen
 import com.moonvpn.freedom.feature.testing.ConnectionCheckScreen
+import com.moonvpn.freedom.feature.billing.PlusBenefitsScreen
+import com.moonvpn.freedom.feature.billing.PlusPaymentRoute
+import com.moonvpn.freedom.feature.setup.MigrationSelectionScreen
+import com.moonvpn.freedom.feature.setup.PanelSelectionScreen
+import com.moonvpn.freedom.feature.setup.SetupModeScreen
+import com.moonvpn.freedom.feature.setup.SetupReviewScreen
+import com.moonvpn.freedom.feature.installation.InstallationPreflightScreen
+import com.moonvpn.freedom.feature.setup.BackupUploadScreen
+import com.moonvpn.freedom.feature.setup.InboundSelectionScreen
+import com.moonvpn.freedom.feature.delivery.DeliveryReportScreen
+import com.moonvpn.freedom.ui.screens.BuyVpsScreen
 
 object Routes {
 
@@ -29,6 +40,17 @@ object Routes {
     const val ConnectionCheck = "connection_check"
 
     const val Installation = "installation"
+    const val PlusBenefits = "plus_benefits"
+    const val PlusPayment = "plus_payment"
+    const val SetupMode = "setup_mode"
+    const val PanelSelection = "panel_selection"
+    const val InboundSelection = "inbound_selection"
+    const val MigrationSelection = "migration_selection"
+    const val BackupUpload = "backup_upload"
+    const val SetupReview = "setup_review"
+    const val InstallationPreflight = "installation_preflight"
+    const val DeliveryReport = "delivery_report"
+    const val InfrastructureStore = "infrastructure_store"
 }
 
 @Composable
@@ -57,6 +79,30 @@ fun Navigation(
             PlanScreen(navController)
         }
 
+        composable(Routes.PlusBenefits) {
+            PlusBenefitsScreen(
+                onContinueToPayment = {
+                    navController.navigate(Routes.PlusPayment)
+                },
+                onDeveloperActivated = {
+                    navController.navigate(Routes.ServerAvailability) {
+                        popUpTo(Routes.Plan)
+                    }
+                },
+                onBack = navController::popBackStack
+            )
+        }
+
+        composable(Routes.PlusPayment) {
+            PlusPaymentRoute(
+                onActivated = {
+                    navController.navigate(Routes.ServerAvailability) {
+                        popUpTo(Routes.Plan)
+                    }
+                }
+            )
+        }
+
         composable(Routes.ServerAvailability) {
             ServerAvailabilityScreen(navController)
         }
@@ -72,8 +118,54 @@ fun Navigation(
             ConnectionCheckScreen(navController)
         }
 
-composable(Routes.RelayChoice) {
-    RelayChoiceScreen(navController)
-}
+        composable(Routes.RelayChoice) {
+            RelayChoiceScreen(navController)
+        }
+
+        composable(Routes.SetupMode) {
+            SetupModeScreen(navController)
+        }
+
+        composable(Routes.PanelSelection) {
+            PanelSelectionScreen(navController)
+        }
+
+        composable(Routes.InboundSelection) {
+            InboundSelectionScreen(navController)
+        }
+
+        composable(Routes.MigrationSelection) {
+            MigrationSelectionScreen(navController)
+        }
+
+        composable(Routes.BackupUpload) {
+            BackupUploadScreen(navController)
+        }
+
+        composable(Routes.SetupReview) {
+            SetupReviewScreen(navController)
+        }
+
+        composable(Routes.InstallationPreflight) {
+            InstallationPreflightScreen(navController)
+        }
+
+        composable(Routes.DeliveryReport) {
+            DeliveryReportScreen(
+                onBack = navController::popBackStack,
+                onFinished = {
+                    navController.navigate(Routes.Plan) {
+                        popUpTo(Routes.Plan) { inclusive = true }
+                    }
+                }
+            )
+        }
+
+        composable(Routes.InfrastructureStore) {
+            BuyVpsScreen(
+                onBackClick = navController::popBackStack,
+                onOrderSubmitted = navController::popBackStack
+            )
+        }
     }
 }

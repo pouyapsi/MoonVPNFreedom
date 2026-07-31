@@ -2,11 +2,12 @@ package com.moonvpn.freedom.data.model
 
 enum class PanelType(val displayName: String, val supportsMigration: Boolean) {
     MARZBAN("Marzban (مرزبان)", true),
-    PASARGAD("Pasargad (پاسارگاد)", true),
-    THREE_X_UI("3X-UI / Sanaei", true),
+    MARZNESHIN("Marzneshin", true),
+    PASARGUARD("PasarGuard", true),
+    THREE_X_UI("3x-ui", true),
     HIDDIFY("Hiddify Manager", true),
-    X_UI_ALIREZA("X-UI (Alireza)", false),
-    SINGBOX_WEB("Sing-Box Web / V2Ray-A", false)
+    REMNAWAVE("Remnawave", true),
+    ALIREZA_X_UI("Alireza X-UI", false)
 }
 
 enum class InboundProtocol(val displayName: String, val category: String) {

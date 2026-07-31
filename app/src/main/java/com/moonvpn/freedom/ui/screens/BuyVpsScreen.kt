@@ -1,29 +1,45 @@
 package com.moonvpn.freedom.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import android.util.Patterns
 import android.widget.Toast
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.moonvpn.freedom.data.model.Constants
-import com.moonvpn.freedom.data.remote.TelegramNotifier
-import com.moonvpn.freedom.ui.theme.ElectricCyan
-import com.moonvpn.freedom.ui.theme.TonGold
+import com.moonvpn.freedom.data.remote.StoreOrder
+import com.moonvpn.freedom.data.remote.StoreOrderService
+import com.moonvpn.freedom.localization.localText
+import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+
+private enum class PurchaseProduct(val usdPrice: Int) {
+    SERVER(20),
+    DOMAIN(6)
+}
 
 @Composable
 fun BuyVpsScreen(
@@ -31,223 +47,267 @@ fun BuyVpsScreen(
     onOrderSubmitted: () -> Unit
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    var product by remember { mutableStateOf(PurchaseProduct.SERVER) }
+    var email by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var order by remember { mutableStateOf<StoreOrder?>(null) }
+    var loading by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val orderService = remember { StoreOrderService() }
 
-    var selectedPaymentType by remember { mutableStateOf("USDT") }
-    var userEmailInput by remember { mutableStateOf("") }
-    var txHashInput by remember { mutableStateOf("") }
-    var isSubmitting by remember { mutableStateOf(false) }
-
-    val activeWalletAddress = if (selectedPaymentType == "USDT") {
-        Constants.USDT_ERC20_WALLET_ADDRESS
-    } else {
-        Constants.TON_WALLET_ADDRESS
+    val productName = when (product) {
+        PurchaseProduct.SERVER -> localText("سرور خارجی", "Foreign VPS", "Зарубежный VPS", "海外 VPS")
+        PurchaseProduct.DOMAIN -> localText("دامنه", "Domain", "Домен", "域名")
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-            .padding(20.dp)
             .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            TextButton(onClick = onBackClick) {
-                Text(text = "< Back", color = ElectricCyan, fontSize = 16.sp)
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "Buy Foreign VPS",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
-                color = TonGold
+        WizardBackButton(onBackClick)
+        Text(
+            localText(
+                "خرید سرور و دامنه",
+                "Buy a server or domain",
+                "Покупка сервера или домена",
+                "购买服务器或域名"
+            ),
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(
+            localText(
+                "نوع محصول را انتخاب کنید. مبلغ نهایی به معادل لحظه‌ای TON محاسبه و پیش از پرداخت تأیید می‌شود.",
+                "Choose a product. Its final TON amount is calculated at the current rate and confirmed before payment.",
+                "Выберите продукт. Итоговая сумма в TON рассчитывается по текущему курсу перед оплатой.",
+                "请选择产品。最终 TON 金额将在付款前按当前汇率确认。"
             )
-        }
-
-        Spacer(modifier = Modifier.height(20.dp))
-
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, TonGold.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Dedicated Foreign VPS",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Price: $20 USDT (ERC20) or TON equivalent",
-                    fontSize = 14.sp,
-                    color = TonGold,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Clean IP, high speed, delivered to your email within 4 hours.",
-                    fontSize = 12.sp,
-                    color = Color.Gray
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
+        )
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
-                selected = selectedPaymentType == "USDT",
-                onClick = { selectedPaymentType = "USDT" },
-                label = { Text("Pay with USDT (ERC20)") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = TonGold,
-                    selectedLabelColor = Color.Black
-                ),
+                selected = product == PurchaseProduct.SERVER,
+                onClick = {
+                    product = PurchaseProduct.SERVER
+                    order = null
+                },
+                label = { Text(localText("سرور — 20 دلار", "Server — $20", "Сервер — $20", "服务器 — $20")) },
                 modifier = Modifier.weight(1f)
             )
             FilterChip(
-                selected = selectedPaymentType == "TON",
-                onClick = { selectedPaymentType = "TON" },
-                label = { Text("Pay with TON") },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = TonGold,
-                    selectedLabelColor = Color.Black
-                ),
+                selected = product == PurchaseProduct.DOMAIN,
+                onClick = {
+                    product = PurchaseProduct.DOMAIN
+                    order = null
+                },
+                label = { Text(localText("دامنه — 6 دلار", "Domain — $6", "Домен — $6", "域名 — $6")) },
                 modifier = Modifier.weight(1f)
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "Deposit Wallet Address ($selectedPaymentType)",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = activeWalletAddress,
-                    onValueChange = {},
-                    readOnly = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Wallet Address", activeWalletAddress)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, "Wallet address copied!", Toast.LENGTH_SHORT).show()
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(text = "Copy $selectedPaymentType Address", color = ElectricCyan)
-                }
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(productName, style = MaterialTheme.typography.titleMedium)
+                Text("USD: $${product.usdPrice}")
+                Text("TON wallet: ${Constants.TON_WALLET_ADDRESS}")
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
-
-        Card(
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        OutlinedTextField(
+            value = email,
+            onValueChange = { email = it.trim() },
+            label = { Text(localText("ایمیل تحویل", "Delivery email", "Email для доставки", "交付邮箱")) },
+            singleLine = true,
             modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+        )
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = {
                 Text(
-                    text = "Your Delivery Email",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = userEmailInput,
-                    onValueChange = { userEmailInput = it },
-                    placeholder = { Text("your.email@example.com") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Text(
-                    text = "Transaction Hash (TXID)",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = txHashInput,
-                    onValueChange = { txHashInput = it },
-                    placeholder = { Text("Paste transaction TXID...") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = {
-                        if (userEmailInput.isNotBlank() && txHashInput.isNotBlank()) {
-                            isSubmitting = true
-                            coroutineScope.launch {
-                                val success = TelegramNotifier.sendVpsOrderNotification(
-                                    userEmail = userEmailInput.trim(),
-                                    paymentType = selectedPaymentType,
-                                    txHash = txHashInput.trim()
-                                )
-                                isSubmitting = false
-                                if (success) {
-                                    Toast.makeText(context, "Order submitted successfully!", Toast.LENGTH_LONG).show()
-                                    onOrderSubmitted()
-                                } else {
-                                    Toast.makeText(context, "Failed to submit. Check internet connection.", Toast.LENGTH_LONG).show()
-                                }
-                            }
-                        } else {
-                            Toast.makeText(context, "Please fill in all fields", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = TonGold),
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !isSubmitting
-                ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = Color.Black,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(text = "Submitting...", color = Color.Black)
+                    if (product == PurchaseProduct.DOMAIN) {
+                        localText("نام دامنهٔ پیشنهادی", "Preferred domain name", "Желаемое доменное имя", "首选域名")
                     } else {
-                        Text(
-                            text = "Submit Order",
-                            color = Color.Black,
-                            fontWeight = FontWeight.Bold
-                        )
+                        localText("توضیحات اختیاری سرور", "Optional server notes", "Пожелания к серверу", "服务器备注")
                     }
+                )
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        order?.let { current ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        localText(
+                            "اطلاعات پرداخت TON",
+                            "TON payment details",
+                            "Данные платежа TON",
+                            "TON 付款信息"
+                        ),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text("Amount: ${"%.9f".format(current.amountTon)} TON")
+                    Text("TON/USD: ${current.tonUsd}")
+                    Text("Tag / Comment: ${current.memo}")
+                    Text(
+                        localText(
+                            "کامنت باید دقیقاً همراه پرداخت ارسال شود.",
+                            "The comment must be included exactly as shown.",
+                            "Комментарий должен быть отправлен без изменений.",
+                            "付款时必须原样填写备注。"
+                        ),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Text("Status: ${current.status}")
                 }
             }
+
+            Button(
+                onClick = {
+                    val uri = Uri.parse(
+                        "ton://transfer/${current.wallet}" +
+                            "?amount=${current.amountNanoTon}&text=${Uri.encode(current.memo)}"
+                    )
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
+                    } catch (_: ActivityNotFoundException) {
+                        context.startActivity(
+                            Intent(
+                                Intent.ACTION_VIEW,
+                                Uri.parse(
+                                    "https://app.tonkeeper.com/transfer/${current.wallet}" +
+                                        "?amount=${current.amountNanoTon}&text=${Uri.encode(current.memo)}"
+                                )
+                            )
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(localText("پرداخت با TON", "Pay with TON", "Оплатить TON", "使用 TON 支付"))
+            }
+
+            Button(
+                enabled = !loading && current.status != "paid",
+                onClick = {
+                    loading = true
+                    error = null
+                    scope.launch {
+                        runCatching { orderService.verify(current.id) }
+                            .onSuccess { order = it }
+                            .onFailure { error = it.message }
+                        loading = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    localText(
+                        "بررسی پرداخت",
+                        "Check payment",
+                        "Проверить платёж",
+                        "检查付款"
+                    )
+                )
+            }
+        }
+
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (loading) CircularProgressIndicator()
+
+        Button(
+            enabled = Patterns.EMAIL_ADDRESS.matcher(email).matches(),
+            onClick = {
+                if (order == null) {
+                    loading = true
+                    error = null
+                    scope.launch {
+                        runCatching {
+                            orderService.create(product.name.lowercase(), email, note)
+                        }.onSuccess {
+                            order = it
+                        }.onFailure {
+                            error = it.message
+                        }
+                        loading = false
+                    }
+                    return@Button
+                }
+                val current = order ?: return@Button
+                if (current.status != "paid") {
+                    error = localText(
+                        "ابتدا پرداخت را انجام دهید و دکمهٔ بررسی پرداخت را بزنید.",
+                        "Pay first, then use Check payment.",
+                        "Сначала оплатите, затем нажмите «Проверить платёж».",
+                        "请先付款，然后点击“检查付款”。"
+                    )
+                    return@Button
+                }
+                val subject = "MoonVPN order: $productName"
+                val body = """
+                    Order ID: ${current.id}
+                    Product: $productName
+                    USD price: $${product.usdPrice}
+                    TON amount: ${current.amountTon}
+                    Payment tag: ${current.memo}
+                    Customer email: $email
+                    Notes: ${note.ifBlank { "-" }}
+                """.trimIndent()
+                val intent = Intent(
+                    Intent.ACTION_SENDTO,
+                    Uri.parse(
+                        "mailto:${Constants.SUPPORT_EMAIL}" +
+                            "?subject=${Uri.encode(subject)}&body=${Uri.encode(body)}"
+                    )
+                )
+                try {
+                    context.startActivity(Intent.createChooser(intent, null))
+                    onOrderSubmitted()
+                } catch (_: ActivityNotFoundException) {
+                    Toast.makeText(
+                        context,
+                        localText(
+                            "برنامهٔ ایمیل روی دستگاه پیدا نشد.",
+                            "No email app was found.",
+                            "Почтовое приложение не найдено.",
+                            "未找到邮件应用。"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (order == null) {
+                    localText(
+                        "محاسبه مبلغ TON",
+                        "Calculate TON amount",
+                        "Рассчитать сумму TON",
+                        "计算 TON 金额"
+                    )
+                } else {
+                    localText(
+                        "ارسال درخواست خرید",
+                        "Send purchase request",
+                        "Отправить заявку",
+                        "发送购买请求"
+                    )
+                }
+            )
         }
     }
 }

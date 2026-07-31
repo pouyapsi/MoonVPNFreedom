@@ -33,13 +33,18 @@ class SshClient {
                     session.auth()
                         .verify(Duration.ofSeconds(10))
 
-                    SshConnectionResult.Success
+                    SshConnectionResult(
+                        success = true,
+                        message = "SSH authentication successful."
+                    )
                 }
 
         } catch (exception: Exception) {
 
-            SshConnectionResult.Failed(
-                exception.message ?: "SSH connection failed."
+            SshConnectionResult(
+                success = false,
+                message = exception.message
+                    ?: "SSH connection failed."
             )
 
         } finally {

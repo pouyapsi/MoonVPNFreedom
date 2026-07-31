@@ -1,13 +1,13 @@
 package com.moonvpn.freedom.data.optimization
 
-import com.moonvpn.freedom.data.network.OptimizationAdvisor
+import com.moonvpn.freedom.data.network.TcpOptimizationAdvisor
 import com.moonvpn.freedom.data.network.OptimizationWorkflow
 import com.moonvpn.freedom.data.network.OptimizationWorkflowResult
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 
 class OptimizationService(
-    private val advisor: OptimizationAdvisor =
-        OptimizationAdvisor(),
+    private val advisor: TcpOptimizationAdvisor =
+        TcpOptimizationAdvisor(),
     private val workflow: OptimizationWorkflow =
         OptimizationWorkflow()
 ) {

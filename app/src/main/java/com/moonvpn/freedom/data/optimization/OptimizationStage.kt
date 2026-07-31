@@ -1,9 +1,9 @@
 package com.moonvpn.freedom.data.optimization
 
-data class OptimizationState(
-    val running: Boolean = false,
-    val stage: OptimizationStage? = null,
-    val message: String = "",
-    val completed: Boolean = false,
-    val error: String? = null
-)
+enum class OptimizationStage {
+    SERVER_INSPECTION,
+    NETWORK_INSPECTION,
+    DIRECT_TEST,
+    RELAY_TEST,
+    DECISION
+}

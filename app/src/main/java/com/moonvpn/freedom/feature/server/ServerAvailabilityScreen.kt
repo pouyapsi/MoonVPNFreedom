@@ -14,58 +14,67 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
+import com.moonvpn.freedom.ui.components.WizardBackButton
 
 @Composable
-fun ServerAvailabilityScreen(
-    navController: NavController
-) {
+fun ServerAvailabilityScreen(navController: NavController) {
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-
+        WizardBackButton(navController::popBackStack)
         Text(
-            text = "Do you already have a server?",
+            text = localText(
+                fa = "آیا از قبل سرور دارید؟",
+                en = "Do you already have a server?",
+                ru = "У вас уже есть сервер?",
+                zh = "您已经有服务器了吗？"
+            ),
             style = MaterialTheme.typography.headlineSmall
         )
 
-        Text(
-            text = "آیا از قبل سرور دارید؟",
-            modifier = Modifier.padding(
-                top = 8.dp,
-                bottom = 24.dp
-            )
-        )
-
         Card(
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 24.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp)
-            ) {
-
+            Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "I have a server",
+                    localText(
+                        fa = "سرور دارم",
+                        en = "I have a server",
+                        ru = "У меня есть сервер",
+                        zh = "我有服务器"
+                    ),
                     style = MaterialTheme.typography.titleMedium
                 )
-
                 Text(
-                    text = "Use your own VPS server.",
+                    localText(
+                        fa = "از VPS خودتان استفاده کنید.",
+                        en = "Use your own VPS.",
+                        ru = "Используйте собственный VPS.",
+                        zh = "使用您自己的 VPS。"
+                    ),
                     modifier = Modifier.padding(top = 6.dp)
                 )
-
                 Button(
-                    onClick = {
-                        navController.navigate(Routes.ServerSetup)
-                    },
+                    onClick = { navController.navigate(Routes.ServerSetup) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
                 ) {
-                    Text("Yes, I have a server")
+                    Text(
+                        localText(
+                            fa = "ورود اطلاعات سرور",
+                            en = "Enter server details",
+                            ru = "Ввести данные сервера",
+                            zh = "输入服务器信息"
+                        )
+                    )
                 }
             }
         }
@@ -75,29 +84,39 @@ fun ServerAvailabilityScreen(
                 .fillMaxWidth()
                 .padding(top = 16.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp)
-            ) {
-
+            Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "I need a server",
+                    localText(
+                        fa = "سرور یا دامنه نیاز دارم",
+                        en = "I need a server or domain",
+                        ru = "Мне нужен сервер или домен",
+                        zh = "我需要服务器或域名"
+                    ),
                     style = MaterialTheme.typography.titleMedium
                 )
-
                 Text(
-                    text = "Server purchase will be available here.",
+                    localText(
+                        fa = "در این بخش می‌توانید سرور خارجی یا دامنه سفارش دهید.",
+                        en = "Order a foreign VPS or a domain in this section.",
+                        ru = "Здесь можно заказать зарубежный VPS или домен.",
+                        zh = "您可以在此订购海外 VPS 或域名。"
+                    ),
                     modifier = Modifier.padding(top = 6.dp)
                 )
-
                 OutlinedButton(
-                    onClick = {
-                        // Marketplace will be connected later.
-                    },
+                    onClick = { navController.navigate(Routes.InfrastructureStore) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
                 ) {
-                    Text("I need a server")
+                    Text(
+                        localText(
+                            fa = "خرید سرور یا دامنه",
+                            en = "Buy a server or domain",
+                            ru = "Купить сервер или домен",
+                            zh = "购买服务器或域名"
+                        )
+                    )
                 }
             }
         }

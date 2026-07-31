@@ -4,6 +4,9 @@ data class NetworkQualityTestResult(
     val probe: NetworkProbeResult,
     val score: NetworkQualityScore
 ) {
+    val reachable: Boolean
+        get() = probe.reachable
+
     val averageLatencyMs: Double?
         get() = probe.latencyMs
 

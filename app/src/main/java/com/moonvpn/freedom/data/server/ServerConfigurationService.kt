@@ -8,23 +8,23 @@ class ServerConfigurationService(
     fun saveMainServer(
         server: ServerConnectionInfo
     ) {
-        repository.setServer(server)
+        repository.saveMainServer(server)
     }
 
     fun saveRelay(
         relay: ServerConnectionInfo?
     ) {
-        repository.setRelay(relay)
+        repository.saveRelayServer(relay)
     }
 
     fun getMainServer():
         ServerConnectionInfo? {
-        return repository.getServer()
+        return repository.mainServer()
     }
 
     fun getRelay():
         ServerConnectionInfo? {
-        return repository.getRelay()
+        return repository.relayServer()
     }
 
     fun clear() {

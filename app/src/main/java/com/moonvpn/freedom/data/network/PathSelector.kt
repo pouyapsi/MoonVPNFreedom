@@ -3,8 +3,8 @@ package com.moonvpn.freedom.data.network
 class PathSelector {
 
     fun select(
-        direct: NetworkQualityResult,
-        relay: NetworkQualityResult?
+        direct: NetworkQualityTestResult,
+        relay: NetworkQualityTestResult?
     ): PathSelectionResult {
 
         val directScore =
@@ -24,7 +24,7 @@ class PathSelector {
             )
         }
 
-        if (directScore <= relayScore) {
+        if (directScore >= relayScore) {
             return PathSelectionResult(
                 selectedPath = ConnectionPath.DIRECT,
                 direct = direct,

@@ -6,11 +6,13 @@ enum class PanelType {
 
     MARZNESHIN,
 
-    PASSARGAD,
+    PASARGUARD,
 
-    XUI,
+    THREE_X_UI,
 
     HIDDIFY,
 
-    SANAEI
+    REMNAWAVE,
+
+    ALIREZA_X_UI
 }

@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.navigation.Routes
+import com.moonvpn.freedom.localization.localText
 
 @Composable
 fun WelcomeScreen(
@@ -31,7 +32,12 @@ fun WelcomeScreen(
         )
 
         Text(
-            text = "Freedom For Everyone",
+            text = localText(
+                fa = "اینترنت آزاد برای همه",
+                en = "Freedom for everyone",
+                ru = "Свободный интернет для всех",
+                zh = "人人享有自由互联网"
+            ),
             modifier = Modifier.padding(
                 top = 12.dp,
                 bottom = 40.dp
@@ -43,7 +49,14 @@ fun WelcomeScreen(
                 navController.navigate(Routes.Plan)
             }
         ) {
-            Text("Start")
+            Text(
+                localText(
+                    fa = "شروع",
+                    en = "Start",
+                    ru = "Начать",
+                    zh = "开始"
+                )
+            )
         }
     }
 }

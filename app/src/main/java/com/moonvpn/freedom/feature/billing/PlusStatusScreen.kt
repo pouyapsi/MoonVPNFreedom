@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.license.LicenseStatus
+import com.moonvpn.freedom.localization.localText
 
 @Composable
 fun PlusStatusScreen(
@@ -28,26 +29,40 @@ fun PlusStatusScreen(
         when (status) {
 
             LicenseStatus.PLUS_ACTIVE -> {
-                Text("Plus is active")
+                Text(localText("Plus فعال است", "Plus is active", "Plus активен", "Plus 已激活"))
 
                 Button(
                     onClick = onContinue,
                     modifier = Modifier.padding(top = 20.dp)
                 ) {
-                    Text("Continue")
+                    Text(localText("ادامه", "Continue", "Продолжить", "继续"))
                 }
             }
 
             LicenseStatus.PLUS_EXPIRED -> {
-                Text("Your Plus license has expired.")
+                Text(
+                    localText(
+                        "اعتبار Plus شما پایان یافته است.",
+                        "Your Plus license has expired.",
+                        "Срок действия Plus истёк.",
+                        "您的 Plus 已过期。"
+                    )
+                )
             }
 
             LicenseStatus.FREE -> {
-                Text("Free plan")
+                Text(localText("پلن رایگان", "Free plan", "Бесплатный тариф", "免费方案"))
             }
 
             LicenseStatus.INACTIVE -> {
-                Text("License is inactive")
+                Text(
+                    localText(
+                        "مجوز غیرفعال است",
+                        "License is inactive",
+                        "Лицензия неактивна",
+                        "许可证未激活"
+                    )
+                )
             }
         }
     }

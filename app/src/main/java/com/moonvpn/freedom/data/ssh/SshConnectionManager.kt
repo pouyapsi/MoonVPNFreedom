@@ -9,26 +9,30 @@ class SshConnectionManager {
     ): SshConnectionResult {
 
         if (server.ip.isBlank()) {
-            return SshConnectionResult.Failed(
-                "Server IP is empty."
+            return SshConnectionResult(
+                success = false,
+                message = "Server IP is empty."
             )
         }
 
         if (server.sshUsername.isBlank()) {
-            return SshConnectionResult.Failed(
-                "SSH username is empty."
+            return SshConnectionResult(
+                success = false,
+                message = "SSH username is empty."
             )
         }
 
         if (server.sshPassword.isBlank()) {
-            return SshConnectionResult.Failed(
-                "SSH password is empty."
+            return SshConnectionResult(
+                success = false,
+                message = "SSH password is empty."
             )
         }
 
         if (server.sshPort !in 1..65535) {
-            return SshConnectionResult.Failed(
-                "SSH port is invalid."
+            return SshConnectionResult(
+                success = false,
+                message = "SSH port is invalid."
             )
         }
 
@@ -40,8 +44,9 @@ class SshConnectionManager {
          * No server-side command is executed here yet.
          */
 
-        return SshConnectionResult.Failed(
-            "SSH transport is not connected yet."
+        return SshConnectionResult(
+            success = false,
+            message = "SSH transport is not connected yet."
         )
     }
 }

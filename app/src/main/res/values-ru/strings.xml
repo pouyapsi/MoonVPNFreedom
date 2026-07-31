@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Moon VPN Freedom</string>
+    <string name="app_slogan">Свободный интернет для всех</string>
+    <string name="freedom_for_everyone">Свободный интернет для всех</string>
+    <string name="choose_language">Выбор языка</string>
+    <string name="choose_plan">Выбор тарифа</string>
+    <string name="free">Бесплатно</string>
+    <string name="plus">Плюс</string>
+    <string name="plan_free_title">Бесплатно</string>
+    <string name="plan_free_desc">Одно проверенное и оптимизированное VPN-подключение.</string>
+    <string name="plan_free_limit">Не более 3 IP-адресов</string>
+    <string name="btn_start_free">Начать бесплатно</string>
+    <string name="plan_plus_title">Плюс</string>
+    <string name="plan_plus_desc">Полное управление сервером и расширенные возможности.</string>
+    <string name="btn_upgrade_plus">Перейти на Plus — 4 TON</string>
+    <string name="server_setup_title">Настройка сервера</string>
+    <string name="server_ip_label">IP-адрес сервера</string>
+    <string name="ssh_user_label">Пользователь SSH</string>
+    <string name="ssh_port_label">Порт SSH</string>
+    <string name="ssh_password_label">Пароль SSH</string>
+    <string name="domain_label">Домен</string>
+    <string name="email_label">Электронная почта</string>
+    <string name="btn_connect_and_install">Подключиться и установить</string>
+</resources>

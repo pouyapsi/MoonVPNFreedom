@@ -7,6 +7,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import com.moonvpn.freedom.localization.LanguageManager
 import androidx.navigation.NavController
 import com.moonvpn.freedom.navigation.Routes
 import kotlinx.coroutines.delay
@@ -15,10 +17,17 @@ import kotlinx.coroutines.delay
 fun SplashScreen(
     navController: NavController
 ) {
+    val context = LocalContext.current
     LaunchedEffect(Unit) {
         delay(1200)
 
-        navController.navigate(Routes.Language) {
+        val destination =
+            if (LanguageManager.selectedLanguage(context) == null) {
+                Routes.Language
+            } else {
+                Routes.Welcome
+            }
+        navController.navigate(destination) {
             popUpTo(Routes.Splash) {
                 inclusive = true
             }

@@ -3,6 +3,11 @@
 
     <string name="app_name">Moon VPN Freedom</string>
     <string name="app_slogan">Freedom For Everyone</string>
+    <string name="freedom_for_everyone">Freedom for everyone</string>
+    <string name="choose_language">Choose language</string>
+    <string name="choose_plan">Choose plan</string>
+    <string name="free">Free</string>
+    <string name="plus">Plus</string>
 
     <!-- Plan -->
     <string name="plan_free_title">Free</string>

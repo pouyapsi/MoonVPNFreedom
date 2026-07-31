@@ -16,8 +16,8 @@ class ServerSetupService(
             ServerConnectionInfo(
                 host = host.trim(),
                 port = port,
-                sshUser = sshUser.trim(),
-                sshPassword = sshPassword
+                username = sshUser.trim(),
+                password = sshPassword
             )
 
         repository.saveMainServer(server)

@@ -14,7 +14,7 @@ class TcpTuningExecutor(
     suspend fun execute(
         server: ServerConnectionInfo,
         action: OptimizationAction,
-        context: TcpTuningExecutionContext
+        context: TcpTuningExecutionContext? = null
     ): TcpTuningExecutionResult {
 
         if (action.type == OptimizationActionType.NO_CHANGE) {
@@ -41,38 +41,38 @@ class TcpTuningExecutor(
             )
         }
 
-        val expectedCongestion =
+        val expectedBbr =
             if (
                 action.type ==
                 OptimizationActionType.ENABLE_BBR
             ) {
-                "bbr"
+                true
             } else {
-                null
+                action.type ==
+                    OptimizationActionType.ENABLE_BBR_AND_FQ
             }
 
-        val expectedQdisc =
+        val expectedFq =
             if (
                 action.type ==
                 OptimizationActionType.SET_FQ_QDISC
             ) {
-                "fq"
+                true
             } else {
-                null
+                action.type ==
+                    OptimizationActionType.ENABLE_BBR_AND_FQ
             }
 
         val verification =
             verifier.verify(
                 server = server,
-                expectedCongestionControl =
-                    expectedCongestion,
-                expectedQdisc =
-                    expectedQdisc
+                expectedBbr = expectedBbr,
+                expectedFq = expectedFq
             )
 
         return TcpTuningExecutionResult(
             applied = true,
-            verified = verification.success,
+            verified = verification.verified,
             rolledBack = false,
             message = verification.message
         )
