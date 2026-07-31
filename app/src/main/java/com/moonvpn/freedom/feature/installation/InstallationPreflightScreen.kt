@@ -1,9 +1,13 @@
 package com.moonvpn.freedom.feature.installation
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -12,6 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +36,8 @@ import com.moonvpn.freedom.feature.setup.SetupFlowRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import com.moonvpn.freedom.navigation.Routes
 
 @Composable
@@ -47,7 +54,18 @@ fun InstallationPreflightScreen(navController: NavController) {
     }
     var installationSucceeded by remember { mutableStateOf(false) }
     var installedPanelUrl by remember { mutableStateOf<String?>(null) }
+    val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
+
+    // Installation and Docker output can be much taller than a phone screen.
+    // Keep the newest status visible while still allowing the user to scroll
+    // back through every previous message and any final error details.
+    LaunchedEffect(installationEvents.size, installing, installationSucceeded) {
+        if (installationEvents.isNotEmpty()) {
+            delay(100)
+            scrollState.animateScrollTo(scrollState.maxValue)
+        }
+    }
 
     if (confirmInstall) {
         AlertDialog(
@@ -112,8 +130,9 @@ fun InstallationPreflightScreen(navController: NavController) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(scrollState)
             .padding(24.dp),
-        verticalArrangement = Arrangement.Center
+        verticalArrangement = Arrangement.Top
     ) {
         WizardBackButton(navController::popBackStack)
         Text(
@@ -143,8 +162,21 @@ fun InstallationPreflightScreen(navController: NavController) {
                     checking = true
                     result = null
                     scope.launch {
-                        result = service.inspect()
-                        checking = false
+                        try {
+                            result = service.inspect()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Throwable) {
+                            result = InstallationPreflightResult(
+                                ready = false,
+                                checks = emptyList(),
+                                requiresBackupUpload = false,
+                                error = error.message?.takeIf(String::isNotBlank)
+                                    ?: "The safe preflight could not complete. Please retry."
+                            )
+                        } finally {
+                            checking = false
+                        }
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -231,6 +263,16 @@ fun InstallationPreflightScreen(navController: NavController) {
         }
 
         if (installing) {
+            Text(
+                text = localText(
+                    fa = "نصب یا بررسی نهایی هنوز در حال اجراست؛ این صفحه را باز نگه دارید.",
+                    en = "Installation or final verification is still running. Keep this screen open.",
+                    ru = "Установка или финальная проверка ещё выполняется. Не закрывайте этот экран.",
+                    zh = "安装或最终验证仍在进行中，请保持此页面打开。"
+                ),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 16.dp)
+            )
             CircularProgressIndicator(modifier = Modifier.padding(top = 16.dp))
         }
 
@@ -280,5 +322,8 @@ fun InstallationPreflightScreen(navController: NavController) {
                 )
             }
         }
+
+        // Keeps the last status and action comfortably above gesture navigation.
+        Spacer(modifier = Modifier.height(32.dp))
     }
 }

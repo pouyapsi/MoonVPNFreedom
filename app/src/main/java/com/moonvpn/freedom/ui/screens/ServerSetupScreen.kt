@@ -33,19 +33,24 @@ import com.moonvpn.freedom.ui.components.WizardBackButton
 
 @Composable
 fun ServerSetupScreen(navController: NavController) {
-    var serverIp by remember { mutableStateOf("") }
-    var domain by remember { mutableStateOf("") }
-    var sslEmail by remember { mutableStateOf("") }
-    var sshUsername by remember { mutableStateOf("root") }
-    var sshPassword by remember { mutableStateOf("") }
-    var sshPort by remember { mutableStateOf("22") }
-    var panelUsername by remember { mutableStateOf("") }
-    var panelPassword by remember { mutableStateOf("") }
-    var relayEnabled by remember { mutableStateOf(false) }
-    var relayIp by remember { mutableStateOf("") }
-    var relayUsername by remember { mutableStateOf("root") }
-    var relayPassword by remember { mutableStateOf("") }
-    var relayPort by remember { mutableStateOf("22") }
+    val savedServer = remember { ServerRepository.getServer() }
+    var serverIp by remember { mutableStateOf(savedServer?.ip.orEmpty()) }
+    var domain by remember { mutableStateOf(savedServer?.domain.orEmpty()) }
+    var sslEmail by remember { mutableStateOf(savedServer?.sslEmail.orEmpty()) }
+    var sshUsername by remember {
+        mutableStateOf(savedServer?.sshUsername?.takeIf(String::isNotBlank) ?: "root")
+    }
+    var sshPassword by remember { mutableStateOf(savedServer?.sshPassword.orEmpty()) }
+    var sshPort by remember { mutableStateOf((savedServer?.sshPort ?: 22).toString()) }
+    var panelUsername by remember { mutableStateOf(savedServer?.panelUsername.orEmpty()) }
+    var panelPassword by remember { mutableStateOf(savedServer?.panelPassword.orEmpty()) }
+    var relayEnabled by remember { mutableStateOf(savedServer?.hasRelay ?: false) }
+    var relayIp by remember { mutableStateOf(savedServer?.relayIp.orEmpty()) }
+    var relayUsername by remember {
+        mutableStateOf(savedServer?.relayUsername?.takeIf(String::isNotBlank) ?: "root")
+    }
+    var relayPassword by remember { mutableStateOf(savedServer?.relayPassword.orEmpty()) }
+    var relayPort by remember { mutableStateOf((savedServer?.relayPort ?: 22).toString()) }
     var errors by remember { mutableStateOf(emptyList<String>()) }
 
     fun input() = ServerSetupInput(

@@ -45,6 +45,8 @@ class ThreeXUiInstallerAdapter(
     }
 
     override suspend fun install(server: ServerConnectionInfo): PanelOperationResult {
+        val domain = server.domain?.trim()?.lowercase()?.takeIf(String::isNotEmpty)
+            ?: return PanelOperationResult(false, "3x-ui requires a domain so TLS and client hosts can be configured.")
         val username = server.panelUsername?.trim()?.takeIf(String::isNotEmpty)
             ?: return PanelOperationResult(false, "A panel username is required.")
         val password = server.panelPassword?.takeIf { it.length >= 10 }
@@ -67,8 +69,7 @@ class ThreeXUiInstallerAdapter(
 
         val user64 = encode(username)
         val pass64 = encode(password)
-        val publicHost = server.domain?.trim()?.lowercase()?.takeIf(String::isNotEmpty) ?: server.host
-        val host64 = encode(publicHost)
+        val host64 = encode(domain)
         val result = executor.executeDetailedAsRoot(server, """
             set -euo pipefail
             username=${'$'}(printf '%s' '$user64' | base64 -d)
@@ -99,12 +100,84 @@ class ThreeXUiInstallerAdapter(
               /usr/local/x-ui/x-ui cert -webCert "${'$'}cert_dir/fullchain.pem" \
                 -webCertKey "${'$'}cert_dir/privkey.pem"
               systemctl restart x-ui; scheme=https
+              for n in ${'$'}(seq 1 30); do
+                curl -kfsS "https://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null 2>&1 && break
+                sleep 1
+              done
               curl -kfsS "https://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null
             else
-              curl -fsS "http://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null
+              echo "A valid domain certificate is required before 3x-ui provisioning." >&2
+              exit 1
             fi
+            export MOON_XUI_BASE="https://127.0.0.1:${'$'}panel_port/${'$'}web_path"
+            export MOON_XUI_TOKEN="${'$'}XUI_API_TOKEN" MOON_XUI_DOMAIN="${'$'}public_host"
+            python3 - <<'PY'
+            import json, os, socket, ssl, time, urllib.request
+            base=os.environ["MOON_XUI_BASE"].rstrip("/")
+            token=os.environ["MOON_XUI_TOKEN"]
+            domain=os.environ["MOON_XUI_DOMAIN"]
+            context=ssl._create_unverified_context()
+            def api(path, data=None):
+                body=None if data is None else json.dumps(data,separators=(",", ":")).encode()
+                request=urllib.request.Request(base+path, data=body,
+                    headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+                    method="POST" if body is not None else "GET")
+                with urllib.request.urlopen(request, context=context, timeout=40) as response:
+                    result=json.load(response)
+                if result.get("success") is False:
+                    raise RuntimeError(result.get("msg") or path+" failed")
+                return result
+            if api("/panel/api/inbounds/list").get("obj"):
+                raise RuntimeError("Refusing to overwrite existing 3x-ui inbounds")
+            while True:
+                sock=socket.socket(); sock.bind(("",0)); inbound_port=sock.getsockname()[1]; sock.close()
+                if 10000 <= inbound_port <= 60000: break
+            certificate="/etc/letsencrypt/live/"+domain+"/fullchain.pem"
+            key="/etc/letsencrypt/live/"+domain+"/privkey.pem"
+            inbound={
+                "enable":True,"remark":"Moon VLESS TLS","listen":"","port":inbound_port,
+                "protocol":"vless","expiryTime":0,"total":0,
+                "settings":{"clients":[],"decryption":"none","fallbacks":[]},
+                "streamSettings":{"network":"tcp","security":"tls",
+                    "tcpSettings":{"acceptProxyProtocol":False,"header":{"type":"none"}},
+                    "tlsSettings":{"serverName":domain,"minVersion":"1.2","maxVersion":"1.3",
+                        "rejectUnknownSni":False,"disableSystemRoot":False,"enableSessionResumption":True,
+                        "certificates":[{"certificateFile":certificate,"keyFile":key,
+                            "ocspStapling":3600,"usage":"encipherment"}] }},
+                "sniffing":{"enabled":True,"destOverride":["http","tls","quic"],
+                    "metadataOnly":False,"routeOnly":False}}
+            created=api("/panel/api/inbounds/add",inbound).get("obj") or {}
+            inbound_id=created.get("id")
+            if not inbound_id:
+                inbound_id=next((row["id"] for row in api("/panel/api/inbounds/list").get("obj",[])
+                    if row.get("remark")=="Moon VLESS TLS"),None)
+            if not inbound_id: raise RuntimeError("3x-ui did not return the inbound id")
+            api("/panel/api/hosts/add",{"inboundIds":[inbound_id],"remark":"Moon Direct TLS",
+                "hosts":[domain],"port":inbound_port,"security":"tls","sni":domain,
+                "hostHeader":domain,"tags":["MoonVPN"]})
+            api("/panel/api/clients/add",{"client":{"email":"moon_test_7d","totalGB":0,
+                "expiryTime":int((time.time()+7*86400)*1000),"tgId":0,"limitIp":0,"enable":True},
+                "inboundIds":[inbound_id]})
+            links=api("/panel/api/inbounds/allLinks").get("obj") or []
+            if not links or any("@localhost:" in link for link in links):
+                raise RuntimeError("3x-ui generated an invalid client host")
+            os.makedirs("/var/lib/moonvpn",exist_ok=True)
+            with open("/var/lib/moonvpn/3x-ui-test-links.json","w") as output:
+                json.dump(links,output)
+            os.chmod("/var/lib/moonvpn/3x-ui-test-links.json",0o600)
+            with open("/var/lib/moonvpn/3x-ui-inbound-port","w") as output:
+                output.write(str(inbound_port))
+            os.chmod("/var/lib/moonvpn/3x-ui-inbound-port",0o600)
+            PY
+            inbound_port=${'$'}(cat /var/lib/moonvpn/3x-ui-inbound-port)
+            for n in ${'$'}(seq 1 30); do
+              ss -lnt | grep -q ":${'$'}inbound_port " && break
+              sleep 1
+            done
+            ss -lnt | grep -q ":${'$'}inbound_port "
             if command -v ufw >/dev/null && ufw status | grep -q '^Status: active'; then
               ufw allow "${'$'}panel_port/tcp" comment 'MoonVPN 3x-ui panel'
+              ufw allow "${'$'}inbound_port/tcp" comment 'MoonVPN 3x-ui VLESS TLS'
             fi
             printf 'MOON_PANEL_URL=%s://%s:%s/%s/\n' "${'$'}scheme" "${'$'}public_host" "${'$'}panel_port" "${'$'}web_path"
         """.trimIndent(), 1_260)
@@ -132,6 +205,28 @@ class ThreeXUiInstallerAdapter(
               curl -fsS "http://127.0.0.1:${'$'}XUI_PANEL_PORT/${'$'}XUI_WEB_BASE_PATH/" >/dev/null
             fi
             ss -lnt | grep -q ":${'$'}XUI_PANEL_PORT "
+            test -s /var/lib/moonvpn/3x-ui-test-links.json
+            inbound_port=${'$'}(cat /var/lib/moonvpn/3x-ui-inbound-port)
+            ss -lnt | grep -q ":${'$'}inbound_port "
+            export MOON_VERIFY_BASE="https://127.0.0.1:${'$'}XUI_PANEL_PORT/${'$'}XUI_WEB_BASE_PATH"
+            export MOON_VERIFY_TOKEN="${'$'}XUI_API_TOKEN"
+            python3 - <<'PY'
+            import json, os, ssl, urllib.request
+            def get(path):
+                request=urllib.request.Request(os.environ["MOON_VERIFY_BASE"].rstrip("/")+path,
+                    headers={"Authorization":"Bearer "+os.environ["MOON_VERIFY_TOKEN"]})
+                with urllib.request.urlopen(request,context=ssl._create_unverified_context(),timeout=30) as r:
+                    return json.load(r).get("obj") or []
+            inbounds=get("/panel/api/inbounds/list")
+            assert len(inbounds) >= 1
+            assert len(get("/panel/api/hosts/byInbound/"+str(inbounds[0]["id"]))) >= 1
+            settings=inbounds[0]["settings"]
+            if isinstance(settings,str): settings=json.loads(settings)
+            assert any(client.get("email")=="moon_test_7d" and client.get("limitIp",0)==0
+                for client in settings.get("clients",[]))
+            links=get("/panel/api/inbounds/allLinks")
+            assert links and all("@localhost:" not in link for link in links)
+            PY
         """.trimIndent(), 120)
         return PanelOperationResult(result.success,
             if (result.success) "3x-ui service, database, API token and local panel response were verified."

@@ -1,7 +1,11 @@
 package com.moonvpn.freedom.data.ssh
 
 import com.moonvpn.freedom.data.model.ServerInfo
-import org.apache.sshd.client.SshClient as ApacheSshClient
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.apache.sshd.client.channel.ClientChannelEvent
 import org.apache.sshd.client.session.ClientSession
 import java.io.ByteArrayOutputStream
@@ -13,44 +17,33 @@ class SshClient {
 
     suspend fun testConnection(
         server: ServerInfo
-    ): SshConnectionResult {
-
-        val client = ApacheSshClient.setUpDefaultClient()
-
-        return try {
-
-            client.start()
-
-            client.connect(
-                server.sshUsername,
-                server.ip,
-                server.sshPort
-            ).verify(Duration.ofSeconds(10))
-                .session.use { session ->
-
-                    session.addPasswordIdentity(server.sshPassword)
-
-                    session.auth()
-                        .verify(Duration.ofSeconds(10))
-
-                    SshConnectionResult(
-                        success = true,
-                        message = "SSH authentication successful."
-                    )
+    ): SshConnectionResult = withContext(Dispatchers.IO) {
+        var session: Session? = null
+        try {
+            session = JSch().getSession(server.sshUsername, server.ip, server.sshPort).apply {
+                setPassword(server.sshPassword)
+                setConfig("StrictHostKeyChecking", "no")
+                timeout = CONNECTION_TIMEOUT_MILLIS
+                serverAliveInterval = 5_000
+            }
+            session.connect(CONNECTION_TIMEOUT_MILLIS)
+            SshConnectionResult(
+                success = session.isConnected,
+                message = if (session.isConnected) {
+                    "SSH authentication successful."
+                } else {
+                    "SSH connection closed before authentication completed."
                 }
-
-        } catch (exception: Exception) {
-
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
             SshConnectionResult(
                 success = false,
-                message = exception.message
-                    ?: "SSH connection failed."
+                message = friendlyConnectionError(error)
             )
-
         } finally {
-
-            client.stop()
-
+            runCatching { session?.disconnect() }
         }
     }
 
@@ -79,5 +72,24 @@ class SshClient {
             stdout = stdout.toString(StandardCharsets.UTF_8),
             stderr = stderr.toString(StandardCharsets.UTF_8)
         )
+    }
+
+    private companion object {
+        const val CONNECTION_TIMEOUT_MILLIS = 25_000
+    }
+
+    private fun friendlyConnectionError(error: Throwable): String {
+        val raw = error.message.orEmpty()
+        return when {
+            raw.contains("Auth fail", ignoreCase = true) ->
+                "SSH authentication failed. Check the username and password."
+            raw.contains("socket is not established", ignoreCase = true) ||
+                raw.contains("timeout", ignoreCase = true) ->
+                "The SSH port did not answer in time. Check the address, port, firewall or mobile network and retry."
+            raw.contains("Connection refused", ignoreCase = true) ->
+                "The server refused the connection. Confirm that the SSH service and port are active."
+            raw.isNotBlank() -> raw
+            else -> "SSH connection failed. Check the host, port and credentials."
+        }
     }
 }

@@ -23,6 +23,7 @@ import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.data.ssh.SshClient
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -45,8 +46,18 @@ fun ConnectionCheckScreen(
             return@LaunchedEffect
         }
 
-        val connectionResult = withContext(Dispatchers.IO) {
-            sshClient.testConnection(server)
+        val connectionResult = try {
+            withContext(Dispatchers.IO) {
+                sshClient.testConnection(server)
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            result = error.message?.takeIf(String::isNotBlank)
+                ?: "Connection check failed safely. Please verify the entered information."
+            connectionSucceeded = false
+            checking = false
+            return@LaunchedEffect
         }
 
         result =

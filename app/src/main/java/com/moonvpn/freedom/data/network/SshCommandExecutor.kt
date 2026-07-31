@@ -1,17 +1,18 @@
 package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
-import org.apache.sshd.client.SshClient
-import org.apache.sshd.client.channel.ClientChannel
-import org.apache.sshd.client.channel.ClientChannelEvent
-import org.apache.sshd.client.session.ClientSession
+import com.jcraft.jsch.ChannelExec
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
 import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.time.Duration
 import java.util.Base64
-import java.util.EnumSet
-import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 class SshCommandExecutor {
 
@@ -42,118 +43,65 @@ class SshCommandExecutor {
         command: String,
         timeoutSeconds: Long = 30,
         standardInput: String? = null
-    ): SshCommandResult {
+    ): SshCommandResult = withContext(Dispatchers.IO) {
+        var session: Session? = null
+        var channel: ChannelExec? = null
+        val stdout = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
 
-        val client =
-            SshClient.setUpDefaultClient()
+        try {
+            session = JSch().getSession(server.username, server.host.trim(), server.port).apply {
+                setPassword(server.password)
+                setConfig("StrictHostKeyChecking", "no")
+                serverAliveInterval = 5_000
+                serverAliveCountMax = 3
+            }
+            session.connect(CONNECTION_TIMEOUT_MILLIS)
 
-        return try {
-
-            client.start()
-
-            val session =
-                client.connect(
-                    server.username,
-                    server.host,
-                    server.port
-                )
-                    .verify(10, TimeUnit.SECONDS)
-                    .session
-
-            try {
-
-                authenticate(
-                    session = session,
-                    password = server.password
-                )
-
-                val stdout =
-                    ByteArrayOutputStream()
-
-                val stderr =
-                    ByteArrayOutputStream()
-
-                val channel =
-                    session.createExecChannel(
-                        command
-                    )
-
-                try {
-                    if (standardInput != null) {
-                        channel.`in` = ByteArrayInputStream(
-                            standardInput.toByteArray(StandardCharsets.UTF_8)
-                        )
+            channel = (session.openChannel("exec") as ChannelExec).apply {
+                setCommand(command)
+                setInputStream(
+                    standardInput?.let {
+                        ByteArrayInputStream(it.toByteArray(StandardCharsets.UTF_8))
                     }
+                )
+                setOutputStream(stdout)
+                setErrStream(stderr)
+            }
+            channel.connect(CONNECTION_TIMEOUT_MILLIS)
 
-                    channel.out =
-                        stdout
-
-                    channel.err =
-                        stderr
-
-                    channel.open()
-                        .verify(
-                            10,
-                            TimeUnit.SECONDS
-                        )
-
-                    channel.waitFor(
-                        EnumSet.of(
-                            ClientChannelEvent.CLOSED,
-                            ClientChannelEvent.EOF
-                        ),
-                        Duration.ofSeconds(timeoutSeconds)
-                    )
-
-                    val exitCode =
-                        channel.exitStatus
-
-                    val output =
-                        stdout.toString(
-                            StandardCharsets.UTF_8.name()
-                        )
-
-                    val error =
-                        stderr.toString(
-                            StandardCharsets.UTF_8.name()
-                        )
-
-                    SshCommandResult(
-                        success =
-                            exitCode == 0,
-                        exitCode = exitCode,
-                        stdout = output,
-                        stderr = error,
-                        error =
-                            if (exitCode == null) {
-                                "SSH command timed out after $timeoutSeconds seconds."
-                            } else {
-                                null
-                            }
-                    )
-
-                } finally {
-                    channel.close(false)
-                }
-
-            } finally {
-                session.close()
+            val deadlineNanos = System.nanoTime() + timeoutSeconds * 1_000_000_000L
+            while (!channel.isClosed && System.nanoTime() < deadlineNanos) {
+                currentCoroutineContext().ensureActive()
+                Thread.sleep(POLL_INTERVAL_MILLIS)
             }
 
-        } catch (e: Exception) {
-
+            val timedOut = !channel.isClosed
+            val exitCode = channel.exitStatus.takeUnless { timedOut || it < 0 }
+            SshCommandResult(
+                success = !timedOut && exitCode == 0,
+                exitCode = exitCode,
+                stdout = stdout.toString(StandardCharsets.UTF_8.name()),
+                stderr = stderr.toString(StandardCharsets.UTF_8.name()),
+                error = if (timedOut) {
+                    "SSH command timed out after $timeoutSeconds seconds."
+                } else {
+                    null
+                }
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
             SshCommandResult(
                 success = false,
                 exitCode = null,
-                stdout = "",
-                stderr = "",
-                error =
-                    e.message
-                        ?: "SSH connection failed."
+                stdout = stdout.toString(StandardCharsets.UTF_8.name()),
+                stderr = stderr.toString(StandardCharsets.UTF_8.name()),
+                error = friendlyConnectionError(error)
             )
-
         } finally {
-            client.stop()
+            runCatching { channel?.disconnect() }
+            runCatching { session?.disconnect() }
         }
     }
 
@@ -182,16 +130,23 @@ class SshCommandExecutor {
         )
     }
 
-    private fun authenticate(
-        session: ClientSession,
-        password: String
-    ) {
-        session.addPasswordIdentity(password)
+    private fun friendlyConnectionError(error: Throwable): String {
+        val raw = error.message.orEmpty()
+        return when {
+            raw.contains("Auth fail", ignoreCase = true) ->
+                "SSH authentication failed. Check the username and password."
+            raw.contains("socket is not established", ignoreCase = true) ||
+                raw.contains("timeout", ignoreCase = true) ->
+                "The SSH port did not answer in time. Check the server address, port, firewall and mobile network."
+            raw.contains("Connection refused", ignoreCase = true) ->
+                "The server refused the SSH connection. Confirm that SSH is running on this port."
+            raw.isNotBlank() -> raw
+            else -> "SSH connection failed. Check the host, port and credentials."
+        }
+    }
 
-        session.auth()
-            .verify(
-                10,
-                TimeUnit.SECONDS
-            )
+    private companion object {
+        const val CONNECTION_TIMEOUT_MILLIS = 25_000
+        const val POLL_INTERVAL_MILLIS = 50L
     }
 }

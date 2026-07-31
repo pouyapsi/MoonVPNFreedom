@@ -3,7 +3,10 @@ package com.moonvpn.freedom.feature.billing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.OutlinedTextField
@@ -13,8 +16,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import android.widget.Toast
+import com.moonvpn.freedom.billing.TonWalletLauncher
 import com.moonvpn.freedom.data.license.LicenseServiceFactory
 import com.moonvpn.freedom.localization.localText
 
@@ -22,6 +28,7 @@ import com.moonvpn.freedom.localization.localText
 fun PlusPaymentRoute(
     onActivated: () -> Unit
 ) {
+    val context = LocalContext.current
     val factory = PlusPaymentViewModelFactory(
         LicenseServiceFactory.service
     )
@@ -41,6 +48,7 @@ fun PlusPaymentRoute(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
@@ -55,6 +63,44 @@ fun PlusPaymentRoute(
             ),
             modifier = Modifier.padding(top = 12.dp)
         )
+
+        Button(
+            onClick = {
+                val opened = runCatching {
+                    TonWalletLauncher.launch(
+                        context = context,
+                        walletAddress = state.walletAddress,
+                        amountTon = state.amountTon,
+                        memo = state.memoTag
+                    )
+                }.getOrDefault(false)
+                if (!opened) {
+                    Toast.makeText(
+                        context,
+                        localText(
+                            "کیف پول TON یا مرورگر قابل‌استفاده پیدا نشد.",
+                            "No TON wallet or usable browser was found.",
+                            "Не найден TON-кошелёк или доступный браузер.",
+                            "未找到 TON 钱包或可用的浏览器。"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            },
+            enabled = state.walletAddress.isNotBlank() && state.memoTag.isNotBlank(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp)
+        ) {
+            Text(
+                localText(
+                    "پرداخت با کیف پول TON",
+                    "Pay with TON wallet",
+                    "Оплатить через TON-кошелёк",
+                    "使用 TON 钱包支付"
+                )
+            )
+        }
 
         Text(
             text = localText(
@@ -90,14 +136,18 @@ fun PlusPaymentRoute(
                 )
             },
             singleLine = true,
-            modifier = Modifier.padding(top = 20.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp)
         )
 
         Button(
             onClick = viewModel::verifyPayment,
             enabled = !state.isVerifying &&
                     state.transactionHash.isNotBlank(),
-            modifier = Modifier.padding(top = 20.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 20.dp)
         ) {
             if (state.isVerifying) {
                 CircularProgressIndicator()

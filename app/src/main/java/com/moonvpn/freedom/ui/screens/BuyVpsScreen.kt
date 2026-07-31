@@ -29,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.data.model.Constants
+import com.moonvpn.freedom.billing.TonWalletLauncher
 import com.moonvpn.freedom.data.remote.StoreOrder
 import com.moonvpn.freedom.data.remote.StoreOrderService
 import com.moonvpn.freedom.localization.localText
@@ -177,22 +178,20 @@ fun BuyVpsScreen(
 
             Button(
                 onClick = {
-                    val uri = Uri.parse(
-                        "ton://transfer/${current.wallet}" +
-                            "?amount=${current.amountNanoTon}&text=${Uri.encode(current.memo)}"
+                    val opened = TonWalletLauncher.launch(
+                        context, current.wallet, current.amountTon, current.memo
                     )
-                    try {
-                        context.startActivity(Intent(Intent.ACTION_VIEW, uri))
-                    } catch (_: ActivityNotFoundException) {
-                        context.startActivity(
-                            Intent(
-                                Intent.ACTION_VIEW,
-                                Uri.parse(
-                                    "https://app.tonkeeper.com/transfer/${current.wallet}" +
-                                        "?amount=${current.amountNanoTon}&text=${Uri.encode(current.memo)}"
-                                )
-                            )
-                        )
+                    if (!opened) {
+                        Toast.makeText(
+                            context,
+                            localText(
+                                "کیف پول TON یا مرورگر قابل‌استفاده پیدا نشد.",
+                                "No TON wallet or usable browser was found.",
+                                "Не найден TON-кошелёк или доступный браузер.",
+                                "未找到 TON 钱包或可用的浏览器。"
+                            ),
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                 },
                 modifier = Modifier.fillMaxWidth()

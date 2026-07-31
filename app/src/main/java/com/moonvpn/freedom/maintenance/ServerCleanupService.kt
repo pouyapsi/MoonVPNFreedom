@@ -32,12 +32,12 @@ class ServerCleanupService(
                   systemctl disable --now "${'$'}service" 2>/dev/null || true
                 done
                 for container in marzban-marzban-1 pasarguard-pasarguard-1 node \
-                  marzneshin marznode x-ui remnawave; do
+                  marzneshin marznode x-ui remnawave remnanode; do
                   docker rm -f "${'$'}container" >/dev/null 2>&1 || true
                 done
                 for compose_dir in /opt/marzban /opt/pasarguard /opt/pg-node \
                   /etc/opt/marzneshin /opt/hiddify-manager /opt/hiddify-config \
-                  /opt/remnawave; do
+                  /opt/remnawave /opt/remnanode; do
                   if [ -f "${'$'}compose_dir/docker-compose.yml" ]; then
                     (cd "${'$'}compose_dir" && docker compose down --remove-orphans) \
                       >/dev/null 2>&1 || true
@@ -46,7 +46,7 @@ class ServerCleanupService(
                 rm -rf -- /opt/marzban /var/lib/marzban \
                   /opt/pasarguard /var/lib/pasarguard /opt/pg-node /var/lib/pg-node \
                   /etc/opt/marzneshin /var/lib/marzneshin /var/lib/marznode \
-                  /opt/hiddify-manager /opt/hiddify-config /opt/remnawave \
+                  /opt/hiddify-manager /opt/hiddify-config /opt/remnawave /opt/remnanode \
                   /etc/x-ui /usr/local/x-ui
                 rm -f -- /usr/local/bin/marzban /usr/local/bin/marzneshin \
                   /usr/local/bin/pasarguard /usr/local/bin/pg-node /usr/local/bin/x-ui
@@ -65,7 +65,7 @@ class ServerCleanupService(
                 else
                   nginx -t >/dev/null 2>&1 && systemctl reload nginx || true
                 fi
-                if ss -lntup | grep -Eq ':(8000|8100|62050|62051|1080|2080)\\b'; then
+                if ss -lntup | grep -Eq ':(1234|3000|3001|6767|62050|62051|62052|8000|8100|1080|2080)\\b'; then
                   echo 'A managed port is still occupied after cleanup.' >&2
                   exit 1
                 fi

@@ -83,14 +83,14 @@ class PanelInstallationCoordinator {
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.INSTALL,
-                    "Running the official Marzban installer…"
+                    "Running the official ${panel.name} installation workflow…"
                 )
             )
             val installation = adapter.install(server)
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.INSTALL,
-                    installation.message,
+                    installation.message.withDetails(installation.details),
                     installation.success
                 )
             )
@@ -102,14 +102,14 @@ class PanelInstallationCoordinator {
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.VERIFY,
-                    "Verifying files and service status…"
+                    "Verifying panel, services and generated subscription…"
                 )
             )
             val verification = adapter.verify(server)
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.VERIFY,
-                    verification.message,
+                    verification.message.withDetails(verification.details),
                     verification.success
                 )
             )
@@ -175,6 +175,17 @@ class PanelInstallationCoordinator {
             backupPath = backup.remoteArchive
         )
     }
+}
+
+private fun String.withDetails(details: String): String {
+    val concise = details.lineSequence()
+        .map(String::trim)
+        .filter(String::isNotBlank)
+        .toList()
+        .takeLast(8)
+        .joinToString("\n")
+        .take(1_200)
+    return if (concise.isBlank()) this else "$this\n$concise"
 }
 
 internal fun PanelType.publicUrl(domain: String): String? {

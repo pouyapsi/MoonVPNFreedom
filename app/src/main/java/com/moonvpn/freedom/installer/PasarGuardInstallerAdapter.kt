@@ -58,7 +58,7 @@ class PasarGuardInstallerAdapter(
         if (!validOwnerPassword(password)) {
             return PanelOperationResult(
                 false,
-                "PasarGuard requires 12+ characters, two lowercase letters, a number, an uppercase letter and a symbol."
+                "PasarGuard requires 12+ characters, two lowercase letters, two uppercase letters, two numbers and a symbol."
             )
         }
 
@@ -74,49 +74,105 @@ class PasarGuardInstallerAdapter(
                 export MOON_PG_OWNER="${'$'}owner_username"
                 export MOON_PG_PASSWORD="${'$'}owner_password"
 
-                curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh \
-                  -o /tmp/moon-pasarguard.sh
-                chmod 700 /tmp/moon-pasarguard.sh
-                # SQLite is the official installer's default. Current releases
-                # accept --database only for external database engines.
-                bash /tmp/moon-pasarguard.sh install --no-ssl
-                rm -f /tmp/moon-pasarguard.sh
+                if [ ! -s /opt/pasarguard/docker-compose.yml ] || [ ! -s /opt/pasarguard/.env ]; then
+                  curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh \
+                    -o /tmp/moon-pasarguard.sh
+                  chmod 700 /tmp/moon-pasarguard.sh
+                  # The official installer ends with interactive node/log prompts.
+                  # Patch only this temporary copy so Android can run it unattended.
+                  python3 - <<'PY_INSTALLER'
+                from pathlib import Path
+                path = Path("/tmp/moon-pasarguard.sh")
+                text = path.read_text(encoding="utf-8")
+                replacements = {
+                    '    read -p "Do you want to override the previous installation? (y/n) "':
+                        '    REPLY="y" # MoonVPN confirmed retry after protected backup',
+                    '    read -p "Do you want to install PasarGuard node? (y/n) " install_node_choice':
+                        '    install_node_choice="n" # MoonVPN installs and verifies the node separately',
+                    '    follow_pasarguard_logs\n':
+                        '    : # MoonVPN performs bounded health checks instead of following logs\n',
+                }
+                for old, new in replacements.items():
+                    if old not in text:
+                        raise SystemExit("Unsupported PasarGuard installer layout: " + old.strip())
+                    text = text.replace(old, new, 1)
+                path.write_text(text, encoding="utf-8")
+                PY_INSTALLER
+                  # SQLite is the official default; SSL is terminated separately.
+                  bash /tmp/moon-pasarguard.sh install --no-ssl </dev/null
+                  rm -f /tmp/moon-pasarguard.sh
+                fi
 
                 # Public URLs must use the user-supplied domain. Never trust a
                 # public-IP auto detector on filtered/NATed networks.
-                sed -i 's|^DASHBOARD_PATH=.*|DASHBOARD_PATH=/pasarguard/|' /opt/pasarguard/.env
-                sed -i 's|^UVICORN_PORT=.*|UVICORN_PORT=8100|' /opt/pasarguard/.env
+                sed -i -E 's|^[#[:space:]]*DASHBOARD_PATH[[:space:]]*=.*|DASHBOARD_PATH = "/pasarguard/"|' /opt/pasarguard/.env
+                grep -qE '^[[:space:]]*DASHBOARD_PATH[[:space:]]*=' /opt/pasarguard/.env || \
+                  printf '\nDASHBOARD_PATH = "/pasarguard/"\n' >> /opt/pasarguard/.env
+                sed -i -E 's|^[#[:space:]]*UVICORN_PORT[[:space:]]*=.*|UVICORN_PORT = 8100|' /opt/pasarguard/.env
+                grep -qE '^[[:space:]]*UVICORN_PORT[[:space:]]*=' /opt/pasarguard/.env || \
+                  printf 'UVICORN_PORT = 8100\n' >> /opt/pasarguard/.env
                 cd /opt/pasarguard
                 docker compose up -d
                 for n in ${'$'}(seq 1 60); do
                   curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1 && break
                   sleep 2
                 done
+                if ! curl -fsS http://127.0.0.1:8100/ >/dev/null; then
+                  docker compose logs --tail=80 >&2 || true
+                  exit 1
+                fi
 
-                node_api_key=${'$'}(openssl rand -hex 32)
+                node_api_key=""
+                if [ -s /opt/pg-node/.env ] && [ -s /var/lib/pg-node/certs/ssl_cert.pem ]; then
+                  node_api_key=${'$'}(grep -E '^[[:space:]]*API_KEY[[:space:]]*=' /opt/pg-node/.env | \
+                    head -n1 | sed -E 's/^[^=]*=[[:space:]]*//;s/["[:space:]]//g')
+                  printf '%s' "${'$'}node_api_key" | grep -Eq \
+                    '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}${'$'}' || \
+                    node_api_key=""
+                fi
+                if [ -z "${'$'}node_api_key" ]; then
+                  systemctl stop pg-node-service 2>/dev/null || true
+                  if [ -f /opt/pg-node/docker-compose.yml ]; then
+                    (cd /opt/pg-node && docker compose down) >/dev/null 2>&1 || true
+                  fi
+                  node_api_key=${'$'}(cat /proc/sys/kernel/random/uuid)
+                  curl -fsSL https://raw.githubusercontent.com/PasarGuard/scripts/main/pg-node.sh \
+                    -o /tmp/moon-pg-node.sh
+                  chmod 700 /tmp/moon-pg-node.sh
+                  bash /tmp/moon-pg-node.sh install -y --override \
+                    --api-key "${'$'}node_api_key" \
+                    --use-rest \
+                    --service-port 62050 \
+                    --api-port 62051 \
+                    --self-signed \
+                    --install-service \
+                    --san-entries "${'$'}domain,${'$'}server_host,127.0.0.1,localhost"
+                  rm -f /tmp/moon-pg-node.sh
+                fi
                 install -d -m 700 /var/lib/pasarguard
                 printf '%s' "${'$'}node_api_key" \
                   > /var/lib/pasarguard/moonvpn-node-api-key
                 chmod 600 /var/lib/pasarguard/moonvpn-node-api-key
-                curl -fsSL https://raw.githubusercontent.com/PasarGuard/scripts/main/pg-node.sh \
-                  -o /tmp/moon-pg-node.sh
-                chmod 700 /tmp/moon-pg-node.sh
-                bash /tmp/moon-pg-node.sh install -y \
-                  --api-key "${'$'}node_api_key" \
-                  --use-rest \
-                  --service-port 62050 \
-                  --api-port 62051 \
-                  --self-signed \
-                  --install-service \
-                  --san-entries "${'$'}domain,${'$'}server_host,127.0.0.1,localhost"
-                rm -f /tmp/moon-pg-node.sh
+
+                # Current PasarGuard creates one-time owner keys via its CLI,
+                # not through the removed /api/setup/temp-key endpoint.
+                if command -v pasarguard >/dev/null 2>&1; then
+                  setup_output=${'$'}(NO_COLOR=1 TERM=dumb pasarguard cli generate-temp-key)
+                else
+                  setup_output=${'$'}(NO_COLOR=1 TERM=dumb docker compose -f /opt/pasarguard/docker-compose.yml \
+                    exec -T pasarguard pasarguard-cli generate-temp-key)
+                fi
+                setup_key=${'$'}(printf '%s\n' "${'$'}setup_output" | \
+                  grep -Eo '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' | head -n1)
+                test -n "${'$'}setup_key"
+                export MOON_PG_SETUP_KEY="${'$'}setup_key"
 
                 # Owner creation and subscription URL configuration use JSON
                 # encoding in Python so credentials cannot break shell syntax.
                 python3 - <<'PY'
-                import json, os, urllib.parse, urllib.request
+                import json, os, urllib.error, urllib.parse, urllib.request
                 base = "http://127.0.0.1:8100"
-                def request(path, data=None, token=None, form=False):
+                def request(path, data=None, token=None, form=False, method=None):
                     headers = {}
                     if data is not None:
                         if form:
@@ -130,7 +186,7 @@ class PasarGuardInstallerAdapter(
                     if token:
                         headers["Authorization"] = "Bearer " + token
                     req = urllib.request.Request(base + path, data=body, headers=headers,
-                                                 method="POST" if data is not None else "GET")
+                                                 method=method or ("POST" if data is not None else "GET"))
                     with urllib.request.urlopen(req, timeout=20) as response:
                         return json.load(response)
                 owner = os.environ["MOON_PG_OWNER"]
@@ -139,13 +195,14 @@ class PasarGuardInstallerAdapter(
                     token = request("/api/admin/token",
                                     {"username": owner, "password": password}, form=True)["access_token"]
                 except Exception:
-                    key = request("/api/setup/temp-key")["temp_key"]
-                    req = urllib.request.Request(
-                        base + "/api/setup/owner",
-                        data=json.dumps({"username": owner, "password": password}).encode(),
-                        headers={"Content-Type": "application/json", "X-Setup-Key": key},
-                        method="POST")
-                    urllib.request.urlopen(req, timeout=20).read()
+                    key = os.environ["MOON_PG_SETUP_KEY"]
+                    payload = {"key": key, "username": owner, "password": password}
+                    try:
+                        request("/api/setup/owner", payload)
+                    except urllib.error.HTTPError as error:
+                        if error.code != 409:
+                            raise
+                        request("/api/setup/owner", {"key": key, "password": password}, method="PATCH")
                     token = request("/api/admin/token",
                                     {"username": owner, "password": password}, form=True)["access_token"]
                 settings = request("/api/settings", token=token)
@@ -174,7 +231,11 @@ class PasarGuardInstallerAdapter(
                     base + "/api/node", data=json.dumps(node).encode(),
                     headers={"Content-Type": "application/json", "Authorization": "Bearer " + token},
                     method="POST")
-                urllib.request.urlopen(req, timeout=20).read()
+                try:
+                    urllib.request.urlopen(req, timeout=20).read()
+                except urllib.error.HTTPError as error:
+                    if error.code != 409:
+                        raise
                 PY
             """.trimIndent(),
             timeoutSeconds = 1_200,
@@ -255,9 +316,11 @@ class PasarGuardInstallerAdapter(
     internal fun validOwnerPassword(value: String): Boolean =
         value.length >= 12 &&
             value.count(Char::isLowerCase) >= 2 &&
-            value.any(Char::isUpperCase) &&
-            value.any(Char::isDigit) &&
-            value.any { !it.isLetterOrDigit() }
+            value.count(Char::isUpperCase) >= 2 &&
+            value.count(Char::isDigit) >= 2 &&
+            value.any { it in "!@#${'$'}%^&*()-_=+[]{}|;:,.<>?/~`" } &&
+            '"' !in value &&
+            value.toByteArray().size <= 72
 
     private fun validDomain(value: String): Boolean =
         value.length in 4..253 &&
