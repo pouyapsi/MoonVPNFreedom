@@ -93,10 +93,24 @@ class PasarGuardInstallerAdapter(
                 )
             )
         }
-        if (effectiveInbounds.map(InboundChoice::port).distinct().size != effectiveInbounds.size ||
+        val supportedProtocols = setOf(
+            TunnelProtocol.VLESS_REALITY,
+            TunnelProtocol.VLESS_XHTTP,
+            TunnelProtocol.VLESS_GRPC,
+            TunnelProtocol.VMESS_WEBSOCKET,
+            TunnelProtocol.TROJAN_TLS,
+            TunnelProtocol.SHADOWSOCKS_2022,
+            TunnelProtocol.HYSTERIA2,
+            TunnelProtocol.WIREGUARD
+        )
+        if (effectiveInbounds.any { it.protocol !in supportedProtocols }) {
+            return PanelOperationResult(false, "One or more selected inbounds are not supported by PasarGuard.")
+        }
+        if (effectiveInbounds.map(InboundChoice::protocol).distinct().size != effectiveInbounds.size ||
+            effectiveInbounds.map(InboundChoice::port).distinct().size != effectiveInbounds.size ||
             effectiveInbounds.any { it.port !in 1024..65535 }
         ) {
-            return PanelOperationResult(false, "Selected inbound ports are invalid or duplicated.")
+            return PanelOperationResult(false, "Selected inbound types or ports are invalid or duplicated.")
         }
         val inboundSpec = effectiveInbounds.joinToString(",") {
             "${it.protocol.name}:${it.port}"
@@ -603,7 +617,7 @@ class PasarGuardInstallerAdapter(
                         port_text = f":{entry['port']} "
                         if "tcp" in entry["transport"] and port_text not in tcp_table:
                             active = False
-                        if entry["transport"] == "udp" and port_text not in udp_table:
+                        if "udp" in entry["transport"] and port_text not in udp_table:
                             active = False
                     if active:
                         endpoint_reachable = True
@@ -729,11 +743,10 @@ class PasarGuardInstallerAdapter(
             timeoutSeconds = 1_200,
             standardInput = "$domain\n$username\n$password\n${server.host}\n$email\n$inboundSpec\n"
         )
-        val inboundPort = result.stdout.lineSequence()
-            .firstOrNull { it.startsWith("MOON_INBOUND_PORT=") }
-            ?.substringAfter('=')?.toIntOrNull()
+        val provisionedInbounds = parseProvisionedInbounds(result.stdout)
         val hasDeliveryEvidence = result.stdout.lineSequence()
             .any { it.trim() == "MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted" }
+        val selectionWasFullyProvisioned = provisionedInbounds.toSet() == effectiveInbounds.toSet()
         return PanelOperationResult(
             result.success,
             if (result.success) {
@@ -743,9 +756,9 @@ class PasarGuardInstallerAdapter(
             },
             result.error ?: result.stderr,
             panelUrl = "https://$domain/pasarguard/".takeIf { result.success },
-            deliveryEvidence = if (result.success && hasDeliveryEvidence && inboundPort != null) {
+            deliveryEvidence = if (result.success && hasDeliveryEvidence && selectionWasFullyProvisioned) {
                 PanelDeliveryEvidence(
-                    inbounds = listOf(InboundChoice(TunnelProtocol.VLESS_REALITY, inboundPort)),
+                    inbounds = provisionedInbounds,
                     hostConfigured = true,
                     subscriptionFetched = true,
                     endpointReachable = true,
@@ -776,10 +789,40 @@ class PasarGuardInstallerAdapter(
                 curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
                   "https://${'$'}domain/pasarguard/" >/dev/null
                 test -s /var/lib/moonvpn/pasarguard-provisioning.json
-                inbound_port=${'$'}(python3 -c 'import json; print(json.load(open("/var/lib/moonvpn/pasarguard-provisioning.json"))["inboundPort"])')
-                ss -lnt | grep -Eq ":${'$'}inbound_port[[:space:]]"
                 python3 - <<'PY'
-                import sqlite3
+                import json, re, sqlite3, subprocess
+
+                state = json.load(open(
+                    "/var/lib/moonvpn/pasarguard-provisioning.json", encoding="utf-8"))
+                inbounds = state.get("inbounds") or []
+                host_ids = state.get("hostIds") or []
+                assert inbounds, "No provisioned inbound evidence"
+                assert len(host_ids) == len(inbounds), "A selected inbound has no Host"
+                assert state.get("subscriptionFetched") is True
+                assert state.get("endpointReachable") is True
+                assert state.get("testUserDeleted") is True
+
+                tcp = subprocess.run(["ss", "-lnt"], capture_output=True,
+                    text=True, check=False).stdout
+                udp = subprocess.run(["ss", "-lnu"], capture_output=True,
+                    text=True, check=False).stdout
+
+                def listening(table, port):
+                    return re.search(r":" + re.escape(str(port)) + r"(?:\\s|$)", table) is not None
+
+                for inbound in inbounds:
+                    transports = inbound.get("transport", "").split(",")
+                    if "tcp" in transports:
+                        assert listening(tcp, inbound["port"]), (
+                            f"TCP port {inbound['port']} is not listening")
+                    if "udp" in transports:
+                        assert listening(udp, inbound["port"]), (
+                            f"UDP port {inbound['port']} is not listening")
+
+                if any(item.get("protocol") == "WIREGUARD" for item in inbounds):
+                    assert listening(tcp, 62060), "WireGuard Node service is unavailable"
+                    assert listening(tcp, 62061), "WireGuard Node API is unavailable"
+
                 db = sqlite3.connect("/var/lib/pasarguard/db.sqlite3")
                 required = {"admins", "users", "groups", "core_configs", "settings"}
                 actual = {r[0] for r in db.execute(
@@ -796,6 +839,21 @@ class PasarGuardInstallerAdapter(
             result.error ?: result.stderr
         )
     }
+
+    internal fun parseProvisionedInbounds(output: String): List<InboundChoice> =
+        output.lineSequence()
+            .map(String::trim)
+            .filter { it.startsWith("MOON_INBOUND=") }
+            .mapNotNull { line ->
+                val parts = line.substringAfter('=').split(':', limit = 2)
+                val protocol = parts.firstOrNull()?.let {
+                    runCatching { TunnelProtocol.valueOf(it) }.getOrNull()
+                }
+                val port = parts.getOrNull(1)?.toIntOrNull()
+                if (protocol != null && port != null) InboundChoice(protocol, port) else null
+            }
+            .distinct()
+            .toList()
 
     override suspend fun rollback(
         server: ServerConnectionInfo,
