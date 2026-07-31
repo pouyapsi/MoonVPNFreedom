@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.installer
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.provisioning.InboundChoice
 
 data class PanelBackup(
     val remoteArchive: String?
@@ -13,7 +14,16 @@ data class PanelOperationResult(
     val success: Boolean,
     val message: String,
     val details: String = "",
-    val panelUrl: String? = null
+    val panelUrl: String? = null,
+    val deliveryEvidence: PanelDeliveryEvidence? = null
+)
+
+data class PanelDeliveryEvidence(
+    val inbounds: List<InboundChoice>,
+    val hostConfigured: Boolean,
+    val subscriptionFetched: Boolean,
+    val endpointReachable: Boolean,
+    val testUserDeleted: Boolean
 )
 
 interface PanelInstallerAdapter {
@@ -21,6 +31,10 @@ interface PanelInstallerAdapter {
 
     suspend fun createBackup(server: ServerConnectionInfo): PanelBackup
     suspend fun install(server: ServerConnectionInfo): PanelOperationResult
+    suspend fun install(
+        server: ServerConnectionInfo,
+        requestedInbounds: List<InboundChoice>
+    ): PanelOperationResult = install(server)
     suspend fun verify(server: ServerConnectionInfo): PanelOperationResult
     suspend fun rollback(
         server: ServerConnectionInfo,

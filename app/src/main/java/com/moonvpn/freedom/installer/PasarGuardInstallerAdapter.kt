@@ -2,6 +2,9 @@ package com.moonvpn.freedom.installer
 
 import com.moonvpn.freedom.data.network.SshCommandExecutor
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.provisioning.InboundChoice
+import com.moonvpn.freedom.provisioning.TunnelProtocol
+import com.moonvpn.freedom.provisioning.SecurePortAllocator
 
 /**
  * Installs the current PasarGuard panel in its supported panel + Node layout.
@@ -28,6 +31,8 @@ class PasarGuardInstallerAdapter(
                 [ -d /var/lib/pasarguard ] && paths="${'$'}paths var/lib/pasarguard"
                 [ -d /opt/pg-node ] && paths="${'$'}paths opt/pg-node"
                 [ -d /var/lib/pg-node ] && paths="${'$'}paths var/lib/pg-node"
+                [ -f /etc/nginx/sites-available/moonvpn-pasarguard.conf ] && \
+                  paths="${'$'}paths etc/nginx/sites-available/moonvpn-pasarguard.conf"
                 if [ -z "${'$'}paths" ]; then
                   echo NONE
                 else
@@ -45,21 +50,56 @@ class PasarGuardInstallerAdapter(
         return PanelBackup(archive?.takeUnless { it == "NONE" })
     }
 
-    override suspend fun install(server: ServerConnectionInfo): PanelOperationResult {
+    override suspend fun install(server: ServerConnectionInfo): PanelOperationResult =
+        install(
+            server,
+            listOf(
+                InboundChoice(
+                    TunnelProtocol.VLESS_REALITY,
+                    SecurePortAllocator.allocate(1, emptySet()).single()
+                )
+            )
+        )
+
+    override suspend fun install(
+        server: ServerConnectionInfo,
+        requestedInbounds: List<InboundChoice>
+    ): PanelOperationResult {
         val domain = server.domain?.trim()?.lowercase()
             ?: return PanelOperationResult(false, "A verified domain is required for PasarGuard.")
         val username = server.panelUsername?.trim()
             ?: return PanelOperationResult(false, "A panel username is required.")
         val password = server.panelPassword
             ?: return PanelOperationResult(false, "A panel password is required.")
+        val email = server.email?.trim()
+            ?: return PanelOperationResult(false, "A valid email is required to issue the TLS certificate.")
         if (!validDomain(domain)) {
             return PanelOperationResult(false, "The PasarGuard domain is invalid.")
+        }
+        if (!validEmail(email)) {
+            return PanelOperationResult(false, "The PasarGuard TLS email is invalid.")
         }
         if (!validOwnerPassword(password)) {
             return PanelOperationResult(
                 false,
                 "PasarGuard requires 12+ characters, two lowercase letters, two uppercase letters, two numbers and a symbol."
             )
+        }
+        val effectiveInbounds = requestedInbounds.ifEmpty {
+            listOf(
+                InboundChoice(
+                    TunnelProtocol.VLESS_REALITY,
+                    SecurePortAllocator.allocate(1, emptySet()).single()
+                )
+            )
+        }
+        if (effectiveInbounds.map(InboundChoice::port).distinct().size != effectiveInbounds.size ||
+            effectiveInbounds.any { it.port !in 1024..65535 }
+        ) {
+            return PanelOperationResult(false, "Selected inbound ports are invalid or duplicated.")
+        }
+        val inboundSpec = effectiveInbounds.joinToString(",") {
+            "${it.protocol.name}:${it.port}"
         }
 
         val result = executor.executeDetailedAsRoot(
@@ -70,9 +110,12 @@ class PasarGuardInstallerAdapter(
                 IFS= read -r owner_username
                 IFS= read -r owner_password
                 IFS= read -r server_host
+                IFS= read -r acme_email
+                IFS= read -r inbound_spec
                 export MOON_PG_DOMAIN="${'$'}domain"
                 export MOON_PG_OWNER="${'$'}owner_username"
                 export MOON_PG_PASSWORD="${'$'}owner_password"
+                export MOON_PG_INBOUND_SPEC="${'$'}inbound_spec"
 
                 if [ ! -s /opt/pasarguard/docker-compose.yml ] || [ ! -s /opt/pasarguard/.env ]; then
                   curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh \
@@ -154,6 +197,37 @@ class PasarGuardInstallerAdapter(
                   > /var/lib/pasarguard/moonvpn-node-api-key
                 chmod 600 /var/lib/pasarguard/moonvpn-node-api-key
 
+                # Native WireGuard is a separate PasarGuard Core type and
+                # therefore needs its own Node process. Install a named second
+                # instance only when the user actually selected WireGuard.
+                if printf '%s' "${'$'}inbound_spec" | grep -q 'WIREGUARD:'; then
+                  wg_node_key=""
+                  if [ -s /opt/pg-node-wg/.env ] && [ -s /var/lib/pg-node-wg/certs/ssl_cert.pem ]; then
+                    wg_node_key=${'$'}(grep -E '^[[:space:]]*API_KEY[[:space:]]*=' /opt/pg-node-wg/.env | \
+                      head -n1 | sed -E 's/^[^=]*=[[:space:]]*//;s/["[:space:]]//g')
+                    printf '%s' "${'$'}wg_node_key" | grep -Eq \
+                      '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}${'$'}' || \
+                      wg_node_key=""
+                  fi
+                  if [ -z "${'$'}wg_node_key" ]; then
+                    wg_node_key=${'$'}(cat /proc/sys/kernel/random/uuid)
+                    curl -fsSL https://raw.githubusercontent.com/PasarGuard/scripts/main/pg-node.sh \
+                      -o /tmp/moon-pg-node-wg.sh
+                    chmod 700 /tmp/moon-pg-node-wg.sh
+                    bash /tmp/moon-pg-node-wg.sh --name pg-node-wg install -y --override \
+                      --api-key "${'$'}wg_node_key" \
+                      --use-rest \
+                      --service-port 62060 \
+                      --api-port 62061 \
+                      --self-signed \
+                      --install-service \
+                      --san-entries "${'$'}domain,${'$'}server_host,127.0.0.1,localhost"
+                    rm -f /tmp/moon-pg-node-wg.sh
+                  fi
+                  printf '%s' "${'$'}wg_node_key" > /var/lib/pasarguard/moonvpn-wg-node-api-key
+                  chmod 600 /var/lib/pasarguard/moonvpn-wg-node-api-key
+                fi
+
                 # Current PasarGuard creates one-time owner keys via its CLI,
                 # not through the removed /api/setup/temp-key endpoint.
                 if command -v pasarguard >/dev/null 2>&1; then
@@ -188,7 +262,8 @@ class PasarGuardInstallerAdapter(
                     req = urllib.request.Request(base + path, data=body, headers=headers,
                                                  method=method or ("POST" if data is not None else "GET"))
                     with urllib.request.urlopen(req, timeout=20) as response:
-                        return json.load(response)
+                        raw = response.read()
+                        return json.loads(raw) if raw else {}
                 owner = os.environ["MOON_PG_OWNER"]
                 password = os.environ["MOON_PG_PASSWORD"]
                 try:
@@ -237,18 +312,446 @@ class PasarGuardInstallerAdapter(
                     if error.code != 409:
                         raise
                 PY
+
+                # PasarGuard itself listens privately on 8100. Expose only the
+                # configured dashboard path through a managed HTTPS proxy.
+                resolved_ips=${'$'}(getent ahostsv4 "${'$'}domain" | awk '{print ${'$'}1}' | sort -u)
+                printf '%s\n' "${'$'}resolved_ips" | grep -Fx "${'$'}server_host" >/dev/null || {
+                  echo "The domain does not resolve to this server (${'$'}server_host)." >&2
+                  exit 31
+                }
+
+                export DEBIAN_FRONTEND=noninteractive
+                apt-get update
+                apt-get install -y nginx curl socat ca-certificates
+                systemctl stop nginx 2>/dev/null || true
+
+                test -x /root/.acme.sh/acme.sh || \
+                  curl -fsSL https://get.acme.sh | sh -s email="${'$'}acme_email"
+                /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
+                cert_dir="/var/lib/pasarguard/certs"
+                install -d -m 700 "${'$'}cert_dir"
+                if [ ! -s "${'$'}cert_dir/${'$'}domain.fullchain.pem" ] || \
+                   [ ! -s "${'$'}cert_dir/${'$'}domain.key" ]; then
+                  /root/.acme.sh/acme.sh --issue --server letsencrypt --standalone -d "${'$'}domain"
+                  /root/.acme.sh/acme.sh --install-cert -d "${'$'}domain" \
+                    --fullchain-file "${'$'}cert_dir/${'$'}domain.fullchain.pem" \
+                    --key-file "${'$'}cert_dir/${'$'}domain.key" \
+                    --reloadcmd "systemctl reload nginx 2>/dev/null || true"
+                fi
+                chmod 600 "${'$'}cert_dir/${'$'}domain.key"
+
+                cat > /etc/nginx/sites-available/moonvpn-pasarguard.conf <<NGINX
+                server {
+                    listen 80;
+                    listen [::]:80;
+                    server_name ${'$'}domain;
+                    location /.well-known/acme-challenge/ { root /var/www/html; }
+                    location / { return 301 https://\${'$'}host\${'$'}request_uri; }
+                }
+                server {
+                    listen 443 ssl http2;
+                    listen [::]:443 ssl http2;
+                    server_name ${'$'}domain;
+                    ssl_certificate ${'$'}cert_dir/${'$'}domain.fullchain.pem;
+                    ssl_certificate_key ${'$'}cert_dir/${'$'}domain.key;
+                    ssl_protocols TLSv1.2 TLSv1.3;
+                    location = / { return 302 /pasarguard/; }
+                    location / {
+                        proxy_pass http://127.0.0.1:8100;
+                        proxy_http_version 1.1;
+                        proxy_set_header Host \${'$'}host;
+                        proxy_set_header X-Real-IP \${'$'}remote_addr;
+                        proxy_set_header X-Forwarded-For \${'$'}proxy_add_x_forwarded_for;
+                        proxy_set_header X-Forwarded-Proto https;
+                        proxy_set_header Upgrade \${'$'}http_upgrade;
+                        proxy_set_header Connection "upgrade";
+                        proxy_read_timeout 300;
+                    }
+                }
+                NGINX
+                rm -f /etc/nginx/sites-enabled/default
+                ln -sfn /etc/nginx/sites-available/moonvpn-pasarguard.conf \
+                  /etc/nginx/sites-enabled/moonvpn-pasarguard.conf
+                nginx -t
+                systemctl enable --now nginx
+
+                if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+                  ufw allow 80/tcp comment 'MoonVPN ACME and redirect'
+                  ufw allow 443/tcp comment 'MoonVPN PasarGuard HTTPS'
+                fi
+                if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+                  firewall-cmd --permanent --add-service=http
+                  firewall-cmd --permanent --add-service=https
+                  firewall-cmd --reload
+                fi
+
+                # Do not report success merely because the private container
+                # works. Verify the certificate, proxy path and public ports.
+                curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
+                  "https://${'$'}domain/pasarguard/" >/dev/null
+                ss -lnt | grep -Eq ':80[[:space:]]'
+                ss -lnt | grep -Eq ':443[[:space:]]'
+
+                # Reconcile every inbound selected in Android. The API remains
+                # the source of truth for Core, Host, Group and User records.
+                python3 - <<'PY_PROVISION'
+                import base64, datetime, hashlib, json, os, secrets, socket, ssl, subprocess, time
+                import urllib.error, urllib.parse, urllib.request
+
+                base = "http://127.0.0.1:8100"
+                domain = os.environ["MOON_PG_DOMAIN"]
+                owner = os.environ["MOON_PG_OWNER"]
+                password = os.environ["MOON_PG_PASSWORD"]
+                group_name = "moon_reality"
+                requested = []
+                for item in os.environ["MOON_PG_INBOUND_SPEC"].split(","):
+                    protocol, raw_port = item.split(":", 1)
+                    requested.append((protocol, int(raw_port)))
+                if not requested:
+                    raise RuntimeError("No inbound was selected")
+
+                tags = {
+                    "VLESS_REALITY": "moon-vless-reality",
+                    "VLESS_XHTTP": "moon-vless-xhttp",
+                    "VLESS_GRPC": "moon-vless-grpc",
+                    "VMESS_WEBSOCKET": "moon-vmess-websocket",
+                    "TROJAN_TLS": "moon-trojan-tls",
+                    "SHADOWSOCKS_2022": "moon-shadowsocks-2022",
+                    "HYSTERIA2": "moon-hysteria2",
+                    "WIREGUARD": "moon-wg"
+                }
+                unsupported = [name for name, _ in requested if name not in tags]
+                if unsupported:
+                    raise RuntimeError("PasarGuard cannot provision: " + ", ".join(unsupported))
+
+                def request(path, data=None, token=None, form=False, method=None, timeout=30):
+                    headers = {}
+                    body = None
+                    if data is not None:
+                        if form:
+                            body = urllib.parse.urlencode(data).encode()
+                            headers["Content-Type"] = "application/x-www-form-urlencoded"
+                        else:
+                            body = json.dumps(data).encode()
+                            headers["Content-Type"] = "application/json"
+                    if token:
+                        headers["Authorization"] = "Bearer " + token
+                    req = urllib.request.Request(base + path, data=body, headers=headers,
+                        method=method or ("POST" if data is not None else "GET"))
+                    with urllib.request.urlopen(req, timeout=timeout) as response:
+                        raw = response.read()
+                        return json.loads(raw) if raw else {}
+
+                token = request("/api/admin/token", {"username": owner, "password": password},
+                    form=True)["access_token"]
+                cert_lines = open(f"/var/lib/pasarguard/certs/{domain}.fullchain.pem",
+                    encoding="utf-8").read().splitlines()
+                key_lines = open(f"/var/lib/pasarguard/certs/{domain}.key",
+                    encoding="utf-8").read().splitlines()
+
+                def reality_settings(existing=None):
+                    old = ((existing or {}).get("streamSettings") or {}).get("realitySettings") or {}
+                    return {
+                        "show": False,
+                        "target": "www.cloudflare.com:443",
+                        "serverNames": ["www.cloudflare.com"],
+                        "privateKey": old.get("privateKey") or
+                            base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("="),
+                        "shortIds": old.get("shortIds") or [secrets.token_hex(8)],
+                        "fingerprint": "chrome"
+                    }
+
+                def tls_settings():
+                    return {"alpn": ["h2", "http/1.1"], "certificates": [{
+                        "certificate": cert_lines, "key": key_lines
+                    }]}
+
+                def build_xray_inbound(protocol, port, old):
+                    tag = tags[protocol]
+                    sniffing = {"enabled": True, "destOverride": ["http", "tls", "quic"]}
+                    if protocol == "VLESS_REALITY":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
+                            "streamSettings": {"network": "raw", "security": "reality",
+                                "rawSettings": {}, "realitySettings": reality_settings(old)},
+                            "sniffing": sniffing}
+                    if protocol == "VLESS_XHTTP":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
+                            "streamSettings": {"network": "xhttp", "security": "reality",
+                                "xhttpSettings": {"path": "/moon-xhttp"},
+                                "realitySettings": reality_settings(old)}, "sniffing": sniffing}
+                    if protocol == "VLESS_GRPC":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
+                            "streamSettings": {"network": "grpc", "security": "reality",
+                                "grpcSettings": {"serviceName": "moon-grpc"},
+                                "realitySettings": reality_settings(old)}, "sniffing": sniffing}
+                    if protocol == "VMESS_WEBSOCKET":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "vmess", "settings": {"clients": []},
+                            "streamSettings": {"network": "ws", "security": "tls",
+                                "wsSettings": {"path": "/moon-ws"}, "tlsSettings": tls_settings()},
+                            "sniffing": sniffing}
+                    if protocol == "TROJAN_TLS":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "trojan", "settings": {"clients": []},
+                            "streamSettings": {"network": "raw", "security": "tls",
+                                "rawSettings": {}, "tlsSettings": tls_settings()}, "sniffing": sniffing}
+                    if protocol == "SHADOWSOCKS_2022":
+                        old_password = ((old or {}).get("settings") or {}).get("password")
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "shadowsocks", "settings": {
+                                "method": "2022-blake3-aes-128-gcm",
+                                "password": old_password or base64.b64encode(os.urandom(16)).decode(),
+                                "network": "tcp,udp", "clients": []}}
+                    if protocol == "HYSTERIA2":
+                        old_mask = ((((old or {}).get("streamSettings") or {})
+                            .get("finalmask") or {}).get("udp") or [])
+                        mask = old_mask or [{"type": "salamander",
+                            "settings": {"password": secrets.token_urlsafe(18)}}]
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "hysteria", "settings": {"version": 2, "clients": []},
+                            "streamSettings": {"network": "hysteria", "security": "tls",
+                                "hysteriaSettings": {"version": 2}, "tlsSettings": tls_settings(),
+                                "finalmask": {"udp": mask}}}
+                    raise RuntimeError("Unsupported Xray inbound " + protocol)
+
+                core = request("/api/core/1", token=token)
+                config = core.get("config") or {}
+                old_inbounds = {item.get("tag"): item for item in config.get("inbounds", [])}
+                requested_xray = [(name, port) for name, port in requested if name != "WIREGUARD"]
+                managed_tags = set(tags.values()) - {tags["WIREGUARD"]}
+                retained = [item for item in config.get("inbounds", []) if item.get("tag") not in managed_tags]
+                generated = [build_xray_inbound(name, port, old_inbounds.get(tags[name]))
+                    for name, port in requested_xray]
+                config["inbounds"] = retained + generated
+                config.setdefault("outbounds", [
+                    {"protocol": "freedom", "tag": "DIRECT"},
+                    {"protocol": "blackhole", "tag": "BLOCK"}
+                ])
+                config.setdefault("routing", {"rules": [
+                    {"type": "field", "ip": ["geoip:private"], "outboundTag": "BLOCK"},
+                    {"type": "field", "protocol": ["bittorrent"], "outboundTag": "BLOCK"}
+                ]})
+                if requested_xray:
+                    core = request("/api/core/1?restart_nodes=true", {
+                        "name": core.get("name") or "Moon Optimized Inbounds",
+                        "type": core.get("type") or "xray",
+                        "config": config,
+                        "exclude_inbound_tags": list(core.get("exclude_inbound_tags") or []),
+                        "fallbacks_inbound_tags": list(core.get("fallbacks_inbound_tags") or [])
+                    }, token=token, method="PUT", timeout=90)
+
+                # WireGuard runs on a separately installed named Node instance.
+                wg_choice = next(((name, port) for name, port in requested if name == "WIREGUARD"), None)
+                if wg_choice:
+                    wg_port = wg_choice[1]
+                    cores_response = request("/api/cores?limit=100", token=token)
+                    cores = cores_response.get("cores", [])
+                    wg_core = next((item for item in cores if item.get("name") == "Moon WireGuard"), None)
+                    old_wg = (wg_core or {}).get("config") or {}
+                    wg_config = {
+                        "interface_name": tags["WIREGUARD"],
+                        "private_key": old_wg.get("private_key") or
+                            base64.b64encode(os.urandom(32)).decode(),
+                        "listen_port": wg_port,
+                        "address": old_wg.get("address") or ["10.88.0.1/24"]
+                    }
+                    wg_payload = {"name": "Moon WireGuard", "type": "wg", "config": wg_config,
+                        "exclude_inbound_tags": [], "fallbacks_inbound_tags": []}
+                    if wg_core is None:
+                        wg_core = request("/api/core", wg_payload, token=token)
+                    else:
+                        wg_core = request(f"/api/core/{wg_core['id']}?restart_nodes=true", wg_payload,
+                            token=token, method="PUT", timeout=90)
+
+                    wg_cert = open("/var/lib/pg-node-wg/certs/ssl_cert.pem", encoding="utf-8").read()
+                    wg_api_key = open("/var/lib/pasarguard/moonvpn-wg-node-api-key",
+                        encoding="utf-8").read().strip()
+                    nodes_response = request("/api/nodes?limit=100", token=token)
+                    nodes = nodes_response.get("nodes", nodes_response if isinstance(nodes_response, list) else [])
+                    wg_node = next((item for item in nodes if item.get("name") == "Moon WireGuard Node"), None)
+                    if wg_node is None:
+                        request("/api/node", {
+                            "name": "Moon WireGuard Node", "address": "127.0.0.1",
+                            "port": 62060, "api_port": 62061, "usage_coefficient": 1.0,
+                            "connection_type": "rest", "server_ca": wg_cert, "keep_alive": 60,
+                            "core_config_id": wg_core["id"], "api_key": wg_api_key,
+                            "data_limit": 0, "data_limit_reset_strategy": "no_reset",
+                            "reset_time": -1, "default_timeout": 10, "internal_timeout": 15,
+                            "proxy_url": ""
+                        }, token=token)
+
+                entries = []
+                for name, port in requested:
+                    transport = "udp" if name in ("HYSTERIA2", "WIREGUARD") else (
+                        "tcp,udp" if name == "SHADOWSOCKS_2022" else "tcp")
+                    entries.append({"protocol": name, "tag": tags[name], "port": port,
+                        "transport": transport})
+
+                # Wait until every selected Core listener is really active.
+                endpoint_reachable = False
+                for _ in range(75):
+                    tcp_table = subprocess.run(["ss", "-lnt"], capture_output=True,
+                        text=True, check=False).stdout
+                    udp_table = subprocess.run(["ss", "-lnu"], capture_output=True,
+                        text=True, check=False).stdout
+                    active = True
+                    for entry in entries:
+                        port_text = f":{entry['port']} "
+                        if "tcp" in entry["transport"] and port_text not in tcp_table:
+                            active = False
+                        if entry["transport"] == "udp" and port_text not in udp_table:
+                            active = False
+                    if active:
+                        endpoint_reachable = True
+                        break
+                    time.sleep(2)
+                if not endpoint_reachable:
+                    raise RuntimeError("One or more selected inbound ports did not become active")
+
+                hosts = request("/api/hosts", token=token)
+                host_ids = []
+                for index, entry in enumerate(entries):
+                    host = next((item for item in hosts if item.get("inbound_tag") == entry["tag"]), None)
+                    payload = {
+                        "remark": "Moon " + entry["protocol"].replace("_", " ").title(),
+                        "address": [domain],
+                        "inbound_tag": entry["tag"],
+                        "port": entry["port"],
+                        "sni": [domain] if entry["protocol"] in (
+                            "VMESS_WEBSOCKET", "TROJAN_TLS", "HYSTERIA2") else (
+                            ["www.cloudflare.com"] if entry["protocol"].startswith("VLESS_") else []),
+                        "fingerprint": "chrome" if entry["protocol"] != "WIREGUARD" else "none",
+                        "priority": index + 1,
+                        "is_disabled": False
+                    }
+                    if host is None:
+                        host = request("/api/host/", payload, token=token)
+                    else:
+                        host = request(f"/api/host/{host['id']}", payload, token=token, method="PUT")
+                    host_ids.append(host["id"])
+
+                groups_response = request("/api/groups?limit=100", token=token)
+                groups = groups_response.get("groups", groups_response if isinstance(groups_response, list) else [])
+                group = next((item for item in groups if item.get("name") == group_name), None)
+                group_payload = {"name": group_name, "inbound_tags": [item["tag"] for item in entries],
+                    "is_disabled": False}
+                if group is None:
+                    group = request("/api/group", group_payload, token=token)
+                else:
+                    group = request(f"/api/group/{group['id']}", group_payload, token=token, method="PUT")
+
+                test_username = "moon_test_" + secrets.token_hex(4)
+                test_user = None
+                subscription_fetched = False
+                test_user_deleted = False
+                try:
+                    expiry = (datetime.datetime.now(datetime.timezone.utc) +
+                        datetime.timedelta(minutes=10)).isoformat()
+                    test_user = request("/api/user", {
+                        "username": test_username,
+                        "status": "active",
+                        "expire": expiry,
+                        "data_limit": 0,
+                        "data_limit_reset_strategy": "no_reset",
+                        "proxy_settings": {},
+                        "group_ids": [group["id"]],
+                        "note": "MoonVPN automatic delivery test"
+                    }, token=token)
+                    subscription_url = test_user["subscription_url"].rstrip("/") + "/links_base64"
+                    req = urllib.request.Request(subscription_url, headers={"User-Agent": "v2rayNG"})
+                    with urllib.request.urlopen(req, timeout=30) as response:
+                        content = response.read()
+                    decoded = base64.b64decode(content + b"===", validate=False)
+                    material = decoded + b"\n" + content
+                    expected = {
+                        "VLESS_REALITY": (b"vless://",), "VLESS_XHTTP": (b"vless://",),
+                        "VLESS_GRPC": (b"vless://",), "VMESS_WEBSOCKET": (b"vmess://",),
+                        "TROJAN_TLS": (b"trojan://",), "SHADOWSOCKS_2022": (b"ss://",),
+                        "HYSTERIA2": (b"hysteria2://", b"hy2://"),
+                        "WIREGUARD": (b"wireguard://",)
+                    }
+                    missing = [name for name, _ in requested
+                        if not any(prefix in material for prefix in expected[name])]
+                    subscription_fetched = bool(content) and not missing
+                    if not subscription_fetched:
+                        raise RuntimeError("Test subscription omitted: " + ", ".join(missing))
+                    subscription_hash = hashlib.sha256(content).hexdigest()
+                finally:
+                    if test_user is not None:
+                        request("/api/user/" + urllib.parse.quote(test_username), token=token, method="DELETE")
+                        test_user_deleted = True
+
+                if not test_user_deleted:
+                    raise RuntimeError("The temporary test user could not be deleted")
+                state = {
+                    "coreId": 1,
+                    "inbounds": entries,
+                    "hostIds": host_ids,
+                    "groupId": group["id"],
+                    "subscriptionFetched": subscription_fetched,
+                    "endpointReachable": endpoint_reachable,
+                    "testUserDeleted": test_user_deleted,
+                    "subscriptionSha256": subscription_hash,
+                    "testedAt": datetime.datetime.now(datetime.timezone.utc).isoformat()
+                }
+                os.makedirs("/var/lib/moonvpn", mode=0o700, exist_ok=True)
+                with open("/var/lib/moonvpn/pasarguard-provisioning.json", "w", encoding="utf-8") as output:
+                    json.dump(state, output)
+                os.chmod("/var/lib/moonvpn/pasarguard-provisioning.json", 0o600)
+                for entry in entries:
+                    print("MOON_INBOUND=" + entry["protocol"] + ":" + str(entry["port"]))
+                print("MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted")
+                PY_PROVISION
+
+                python3 - <<'PY_RULES' > /tmp/moon-pg-firewall-rules
+                import json
+                for item in json.load(open("/var/lib/moonvpn/pasarguard-provisioning.json"))["inbounds"]:
+                    for protocol in item["transport"].split(","):
+                        print(str(item["port"]) + "|" + protocol)
+                PY_RULES
+                while IFS='|' read -r inbound_port transport; do
+                  if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+                    ufw allow "${'$'}inbound_port/${'$'}transport" comment 'MoonVPN PasarGuard inbound'
+                  fi
+                  if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+                    firewall-cmd --permanent --add-port="${'$'}inbound_port/${'$'}transport"
+                  fi
+                done < /tmp/moon-pg-firewall-rules
+                rm -f /tmp/moon-pg-firewall-rules
+                if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld; then
+                  firewall-cmd --reload
+                fi
             """.trimIndent(),
             timeoutSeconds = 1_200,
-            standardInput = "$domain\n$username\n$password\n${server.host}\n"
+            standardInput = "$domain\n$username\n$password\n${server.host}\n$email\n$inboundSpec\n"
         )
+        val inboundPort = result.stdout.lineSequence()
+            .firstOrNull { it.startsWith("MOON_INBOUND_PORT=") }
+            ?.substringAfter('=')?.toIntOrNull()
+        val hasDeliveryEvidence = result.stdout.lineSequence()
+            .any { it.trim() == "MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted" }
         return PanelOperationResult(
             result.success,
             if (result.success) {
-                "PasarGuard panel installed and its owner and public subscription URL were configured."
+                "PasarGuard, its owner, HTTPS reverse proxy and public URL were configured."
             } else {
                 "PasarGuard installation or owner configuration failed."
             },
-            result.error ?: result.stderr
+            result.error ?: result.stderr,
+            panelUrl = "https://$domain/pasarguard/".takeIf { result.success },
+            deliveryEvidence = if (result.success && hasDeliveryEvidence && inboundPort != null) {
+                PanelDeliveryEvidence(
+                    inbounds = listOf(InboundChoice(TunnelProtocol.VLESS_REALITY, inboundPort)),
+                    hostConfigured = true,
+                    subscriptionFetched = true,
+                    endpointReachable = true,
+                    testUserDeleted = true
+                )
+            } else null
         )
     }
 
@@ -261,6 +764,20 @@ class PasarGuardInstallerAdapter(
                 test -f /var/lib/pasarguard/db.sqlite3
                 docker inspect -f '{{.State.Running}}' pasarguard-pasarguard-1 | grep -qx true
                 curl -fsS http://127.0.0.1:8100/ >/dev/null
+                domain=${'$'}(printf '%s' '${java.util.Base64.getEncoder().encodeToString(
+                    server.domain.orEmpty().trim().lowercase().toByteArray()
+                )}' | base64 -d)
+                test -s "/var/lib/pasarguard/certs/${'$'}domain.fullchain.pem"
+                test -s "/var/lib/pasarguard/certs/${'$'}domain.key"
+                nginx -t
+                systemctl is-active --quiet nginx
+                ss -lnt | grep -Eq ':80[[:space:]]'
+                ss -lnt | grep -Eq ':443[[:space:]]'
+                curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
+                  "https://${'$'}domain/pasarguard/" >/dev/null
+                test -s /var/lib/moonvpn/pasarguard-provisioning.json
+                inbound_port=${'$'}(python3 -c 'import json; print(json.load(open("/var/lib/moonvpn/pasarguard-provisioning.json"))["inboundPort"])')
+                ss -lnt | grep -Eq ":${'$'}inbound_port[[:space:]]"
                 python3 - <<'PY'
                 import sqlite3
                 db = sqlite3.connect("/var/lib/pasarguard/db.sqlite3")
@@ -274,7 +791,7 @@ class PasarGuardInstallerAdapter(
         )
         return PanelOperationResult(
             result.success,
-            if (result.success) "PasarGuard panel, database and owner were verified."
+            if (result.success) "PasarGuard panel, database, owner and public HTTPS proxy were verified."
             else "PasarGuard verification failed.",
             result.error ?: result.stderr
         )
@@ -325,4 +842,8 @@ class PasarGuardInstallerAdapter(
     private fun validDomain(value: String): Boolean =
         value.length in 4..253 &&
             value.matches(Regex("^(?=.{4,253}${'$'})([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}${'$'}"))
+
+    private fun validEmail(value: String): Boolean =
+        value.length in 5..254 &&
+            value.matches(Regex("^[A-Za-z0-9.!#${'$'}%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,63}${'$'}"))
 }

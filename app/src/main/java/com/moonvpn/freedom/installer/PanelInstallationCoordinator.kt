@@ -1,7 +1,14 @@
 package com.moonvpn.freedom.installer
 
 import com.moonvpn.freedom.data.model.ServerInfo
+import com.moonvpn.freedom.data.license.PlanType
+import com.moonvpn.freedom.data.network.ConnectionPath
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.delivery.DeliveryGate
+import com.moonvpn.freedom.delivery.DeliveryRepository
+import com.moonvpn.freedom.delivery.DeliveryRequest
+import com.moonvpn.freedom.delivery.HealthCheck
+import com.moonvpn.freedom.delivery.SubscriptionTestResult
 
 enum class InstallationTransactionStage {
     BACKUP,
@@ -50,6 +57,7 @@ class PanelInstallationCoordinator {
             username = savedServer.sshUsername,
             password = savedServer.sshPassword,
             domain = savedServer.domain,
+            email = savedServer.sslEmail,
             panelUsername = savedServer.panelUsername,
             panelPassword = savedServer.panelPassword
         )
@@ -86,7 +94,10 @@ class PanelInstallationCoordinator {
                     "Running the official ${panel.name} installation workflow…"
                 )
             )
-            val installation = adapter.install(server)
+            val installation = adapter.install(
+                server,
+                com.moonvpn.freedom.feature.setup.SetupFlowRepository.current().inbounds
+            )
             emit(
                 InstallationTransactionEvent(
                     InstallationTransactionStage.INSTALL,
@@ -116,6 +127,50 @@ class PanelInstallationCoordinator {
 
             if (!verification.success) {
                 return rollback(adapter, server, backup, events, onEvent)
+            }
+
+            installation.deliveryEvidence?.let { evidence ->
+                val subscriptionPassed = evidence.subscriptionFetched && evidence.endpointReachable
+                val healthChecks = listOf(
+                    HealthCheck("Panel and owner", true, detail = verification.message),
+                    HealthCheck("Public HTTPS", true, detail = "The public panel URL passed TLS verification."),
+                    HealthCheck("Inbound listener", evidence.endpointReachable,
+                        detail = "The provisioned inbound accepted a real TCP connection."),
+                    HealthCheck("Host Settings", evidence.hostConfigured,
+                        detail = "The public domain is attached to the inbound."),
+                    HealthCheck("Test subscription", evidence.subscriptionFetched,
+                        detail = "A temporary user's VLESS subscription was fetched."),
+                    HealthCheck("Test cleanup", evidence.testUserDeleted,
+                        detail = "The temporary test user was removed after verification.")
+                )
+                val panelUrl = installation.panelUrl ?: panel.publicUrl(savedServer.domain)
+                if (panelUrl != null) {
+                    DeliveryRepository.save(
+                        DeliveryGate.createReport(
+                            DeliveryRequest(
+                                plan = PlanType.PLUS,
+                                panel = panel,
+                                panelUrl = panelUrl,
+                                panelUsername = savedServer.panelUsername,
+                                panelPassword = savedServer.panelPassword,
+                                inbounds = evidence.inbounds,
+                                selectedPath = if (savedServer.hasRelay) {
+                                    ConnectionPath.RELAY
+                                } else {
+                                    ConnectionPath.DIRECT
+                                },
+                                healthChecks = healthChecks,
+                                subscriptionTest = SubscriptionTestResult(
+                                    success = subscriptionPassed,
+                                    subscriptionFetched = evidence.subscriptionFetched,
+                                    endpointReachable = evidence.endpointReachable,
+                                    deleted = evidence.testUserDeleted,
+                                    message = "The temporary subscription passed and was deleted."
+                                )
+                            )
+                        )
+                    )
+                }
             }
 
             emit(
