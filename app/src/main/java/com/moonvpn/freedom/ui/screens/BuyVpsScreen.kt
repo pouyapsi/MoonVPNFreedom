@@ -1,6 +1,9 @@
 package com.moonvpn.freedom.ui.screens
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Patterns
@@ -17,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.CircularProgressIndicator
@@ -130,6 +134,17 @@ fun BuyVpsScreen(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        if (product == PurchaseProduct.DOMAIN) {
+            Text(
+                localText(
+                    "نام کاربری و رمز عبور ورود به سایت تنظیمات دامنهٔ شما به همین ایمیل ارسال خواهد شد.",
+                    "The username and password for your domain-management website will be sent to this email address.",
+                    "Имя пользователя и пароль для сайта управления доменом будут отправлены на этот адрес электронной почты.",
+                    "域名管理网站的用户名和密码将发送到此电子邮件地址。"
+                ),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
         OutlinedTextField(
             value = note,
             onValueChange = { note = it },
@@ -162,7 +177,26 @@ fun BuyVpsScreen(
                     )
                     Text("Amount: ${"%.9f".format(current.amountTon)} TON")
                     Text("TON/USD: ${current.tonUsd}")
+                    Text("Wallet: ${current.wallet}")
                     Text("Tag / Comment: ${current.memo}")
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "TON wallet", current.wallet)
+                            Toast.makeText(context, localText("آدرس کیف پول کپی شد.", "Wallet address copied.", "Адрес кошелька скопирован.", "钱包地址已复制。"), Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText("کپی آدرس کیف پول", "Copy wallet address", "Копировать адрес кошелька", "复制钱包地址"))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            copyToClipboard(context, "TON payment tag", current.memo)
+                            Toast.makeText(context, localText("تگ پرداخت کپی شد.", "Payment tag copied.", "Комментарий платежа скопирован.", "付款备注已复制。"), Toast.LENGTH_SHORT).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText("کپی تگ پرداخت", "Copy payment tag", "Копировать комментарий", "复制付款备注"))
+                    }
                     Text(
                         localText(
                             "کامنت باید دقیقاً همراه پرداخت ارسال شود.",
@@ -309,4 +343,9 @@ fun BuyVpsScreen(
             )
         }
     }
+}
+
+private fun copyToClipboard(context: Context, label: String, value: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
 }

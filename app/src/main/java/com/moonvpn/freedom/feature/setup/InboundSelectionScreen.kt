@@ -39,7 +39,8 @@ fun InboundSelectionScreen(navController: NavController) {
         return
     }
     val supported = remember(panel) {
-        PanelCapabilityMatrix.forPanel(panel).protocols.toList()
+        PanelCapabilityMatrix.forPanel(panel).protocols
+            .filterNot { it == TunnelProtocol.WIREGUARD }
     }
     var selected by remember { mutableStateOf(emptySet<TunnelProtocol>()) }
     var advanced by remember { mutableStateOf(false) }

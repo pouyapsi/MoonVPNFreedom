@@ -16,12 +16,13 @@ class TcpOptimizationInspector(
         val system =
             systemInfoReader.read(server)
 
-        val output =
-            executor.execute(
+        val result =
+            executor.executeDetailedAsRoot(
                 server = server,
                 command = """
+                    set -e
                     printf 'BBR_AVAILABLE='
-                    if sysctl net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr; then
+                    if sysctl -n net.ipv4.tcp_available_congestion_control 2>/dev/null | grep -qw bbr || modprobe -n tcp_bbr >/dev/null 2>&1; then
                         printf 'true'
                     else
                         printf 'false'
@@ -29,16 +30,22 @@ class TcpOptimizationInspector(
                     printf '\n'
 
                     printf 'FQ_AVAILABLE='
-                    if tc qdisc add dev lo root fq 2>/dev/null; then
-                        tc qdisc del dev lo root 2>/dev/null || true
+                    if command -v tc >/dev/null 2>&1 && (modprobe -n sch_fq >/dev/null 2>&1 || grep -qw sch_fq /proc/modules); then
                         printf 'true'
                     else
-                        tc qdisc del dev lo root 2>/dev/null || true
                         printf 'false'
                     fi
                     printf '\n'
                 """.trimIndent()
             )
+
+        if (!result.success) {
+            throw IllegalStateException(
+                result.error ?: result.stderr.ifBlank { "Could not inspect TCP capabilities." }
+            )
+        }
+
+        val output = result.stdout
 
         val values =
             output.lines()

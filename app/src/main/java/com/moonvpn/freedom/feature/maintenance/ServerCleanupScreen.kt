@@ -4,7 +4,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -19,8 +22,11 @@ import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.maintenance.ServerCleanupService
+import com.moonvpn.freedom.maintenance.ServerCleanupResult
+import com.moonvpn.freedom.installer.InstallationCheckpointRepository
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 
 @Composable
 fun ServerCleanupScreen(onBack: () -> Unit) {
@@ -31,9 +37,13 @@ fun ServerCleanupScreen(onBack: () -> Unit) {
     var phrase by remember { mutableStateOf("") }
     var confirmDialog by remember { mutableStateOf(false) }
     var running by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<ServerCleanupResult?>(null) }
 
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(12.dp)) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+            .navigationBarsPadding().padding(24.dp),
+        Arrangement.spacedBy(12.dp)
+    ) {
         WizardBackButton(onBack)
         Text(localText("پاک‌سازی سرور", "Clean server", "Очистка сервера", "清理服务器"),
             style = MaterialTheme.typography.headlineSmall)
@@ -63,7 +73,17 @@ fun ServerCleanupScreen(onBack: () -> Unit) {
             enabled = understood && phrase == service.confirmationPhrase(server) && !running,
             modifier = Modifier.fillMaxWidth()
         ) { Text(localText("پاک‌سازی برنامه‌های سرور", "Remove server applications", "Удалить приложения", "删除服务器应用")) }
-        result?.let { Text(it) }
+        result?.let { cleanup ->
+            Text(
+                cleanup.message,
+                color = if (cleanup.success) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.error
+            )
+            cleanup.details.takeIf(String::isNotBlank)?.let { details ->
+                Text(details, color = if (cleanup.success) MaterialTheme.colorScheme.onSurface
+                    else MaterialTheme.colorScheme.error)
+            }
+        }
     }
     if (confirmDialog && server != null) {
         AlertDialog(
@@ -73,8 +93,29 @@ fun ServerCleanupScreen(onBack: () -> Unit) {
             confirmButton = { TextButton(onClick = {
                 confirmDialog = false; running = true
                 scope.launch {
-                    val response = runCatching { service.clean(server, phrase) }
-                    result = response.fold({ it.message }, { it.message ?: "Failed" }); running = false
+                    try {
+                        val response = service.clean(server, phrase)
+                        result = response
+                        if (response.success) {
+                            InstallationCheckpointRepository.clear()
+                            ServerRepository.markCurrentServerClean()
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Throwable) {
+                        result = ServerCleanupResult(
+                            false,
+                            localText(
+                                "پاک‌سازی اجرا نشد.",
+                                "Cleanup did not run.",
+                                "Очистка не выполнена.",
+                                "清理未执行。"
+                            ),
+                            error.message.orEmpty()
+                        )
+                    } finally {
+                        running = false
+                    }
                 }
             }) { Text(localText("حذف قطعی", "Delete permanently", "Удалить навсегда", "永久删除")) } },
             dismissButton = { TextButton(onClick = { confirmDialog = false }) { Text(localText("لغو", "Cancel", "Отмена", "取消")) } }

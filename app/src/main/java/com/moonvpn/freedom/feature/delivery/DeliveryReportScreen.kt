@@ -1,6 +1,8 @@
 package com.moonvpn.freedom.feature.delivery
 
+import android.widget.Toast
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -17,8 +19,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.data.repository.ServerRepository
+import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.delivery.DeliveryRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.ui.components.WizardBackButton
@@ -28,7 +33,11 @@ fun DeliveryReportScreen(
     onBack: () -> Unit,
     onFinished: () -> Unit
 ) {
+    val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
     val report = DeliveryRepository.current()
+    val relayRequested = ServerRepository.getServer()?.hasRelay == true
+    val isPlus = LicenseRepository.isPlus()
     var revealPassword by remember { mutableStateOf(false) }
 
     Column(
@@ -68,7 +77,13 @@ fun DeliveryReportScreen(
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Text("Panel: ${report.panel}")
-                Text("URL: ${report.panelUrl}")
+                Text(
+                    text = "URL: ${report.panelUrl}",
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.clickable(enabled = report.panelUrl.isNotBlank()) {
+                        uriHandler.openUri(report.panelUrl)
+                    }
+                )
                 Text("Username: ${report.panelUsername}")
                 Text("Password: ${if (revealPassword) report.panelPassword else "••••••••••••"}")
                 Text("Path: ${report.selectedPath}")
@@ -91,10 +106,42 @@ fun DeliveryReportScreen(
                 }
             )
         }
+        if (relayRequested) {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = localText(
+                        "نصب پنل تمام شده است، اما تنظیم Relay باید جداگانه تکمیل شود. پس از ذخیره، برنامه مستقیم فهرست سرورها را باز می‌کند؛ این سرور را انتخاب کنید و «تنظیم ریلی برای این سرور» را بزنید.",
+                        "Panel installation is complete, but Relay setup must be finished separately. After saving, the app opens the server list; select this server and choose Configure Relay.",
+                        "Установка панели завершена, но настройку Relay нужно закончить отдельно. После сохранения откроется список серверов; выберите этот сервер и настройте Relay.",
+                        "面板安装已完成，但中继设置需要单独完成。保存后应用会打开服务器列表；请选择此服务器并配置中继。"
+                    ),
+                    modifier = Modifier.padding(16.dp),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
         Button(
             onClick = {
                 revealPassword = false
-                ServerRepository.clearSecrets()
+                ServerRepository.saveCurrentToList(
+                    panelName = report.panel.name,
+                    panelUrl = report.panelUrl,
+                    installedInbounds = report.inbounds.map {
+                        "${it.protocol.name}:${it.port}"
+                    }
+                )
+                if (relayRequested) {
+                    Toast.makeText(
+                        context,
+                        localText(
+                            "برای تکمیل کار، همین سرور را از فهرست انتخاب کنید و «تنظیم ریلی» را بزنید.",
+                            "To finish, select this server from the list and tap Configure Relay.",
+                            "Для завершения выберите этот сервер и нажмите «Настроить Relay».",
+                            "要完成设置，请从列表中选择此服务器并点击“配置中继”。"
+                        ),
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
                 DeliveryRepository.clear()
                 onFinished()
             },
@@ -102,10 +149,10 @@ fun DeliveryReportScreen(
         ) {
             Text(
                 localText(
-                    "پایان و پاک‌کردن اطلاعات محرمانه",
-                    "Finish and clear setup secrets",
-                    "Завершить и удалить секреты",
-                    "完成并清除敏感信息"
+                    if (isPlus) "ذخیره و رفتن به فهرست سرورها" else "ذخیره در فهرست سرورها",
+                    if (isPlus) "Save and open server list" else "Save to server list",
+                    if (isPlus) "Сохранить и открыть список" else "Сохранить в списке серверов",
+                    if (isPlus) "保存并打开服务器列表" else "保存到服务器列表"
                 )
             )
         }

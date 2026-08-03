@@ -4,6 +4,8 @@ import com.moonvpn.freedom.data.network.TcpOptimizationAdvisor
 import com.moonvpn.freedom.data.network.OptimizationWorkflow
 import com.moonvpn.freedom.data.network.OptimizationWorkflowResult
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class OptimizationService(
     private val advisor: TcpOptimizationAdvisor =
@@ -15,7 +17,7 @@ class OptimizationService(
     suspend fun optimize(
         server: ServerConnectionInfo,
         rounds: Int = 3
-    ): OptimizationWorkflowResult {
+    ): OptimizationWorkflowResult = withContext(Dispatchers.IO) {
 
         val assessment =
             advisor.assess(server)
@@ -26,7 +28,7 @@ class OptimizationService(
                     assessment.recommendation
                 )
 
-        return workflow.execute(
+        workflow.execute(
             server = server,
             action = action,
             rounds = rounds

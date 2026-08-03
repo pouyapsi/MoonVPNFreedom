@@ -7,7 +7,7 @@ import com.jcraft.jsch.Session
 import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
-import java.util.Base64
+import android.util.Base64
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -115,8 +115,8 @@ class SshCommandExecutor {
             return executeDetailed(server, command, timeoutSeconds, standardInput)
         }
 
-        val encodedCommand = Base64.getEncoder().encodeToString(
-            command.toByteArray(StandardCharsets.UTF_8)
+        val encodedCommand = Base64.encodeToString(
+            command.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP
         )
         return executeDetailed(
             server = server,

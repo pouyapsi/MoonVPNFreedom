@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.charset.StandardCharsets
 import java.net.IDN
-import java.util.Base64
+import android.util.Base64
 
 data class MarzbanProvisionedUser(
     val username: String,
@@ -53,7 +53,7 @@ class MarzbanFreeUserProvisioner(
         val payload = JSONObject()
             .put("username", validated.username)
             .put("status", "active")
-            .put("expire", validated.expiresAt.epochSecond)
+            .put("expire", validated.expiresAtEpochSeconds)
             .put("data_limit", JSONObject.NULL)
             .put("data_limit_reset_strategy", "no_reset")
             .put("proxies", JSONObject().put(protocol, JSONObject()))
@@ -63,8 +63,8 @@ class MarzbanFreeUserProvisioner(
             )
             .put("note", "Moon VPN free plan — 7 days, unlimited IPs")
 
-        val payload64 = Base64.getEncoder().encodeToString(
-            payload.toString().toByteArray(StandardCharsets.UTF_8)
+        val payload64 = Base64.encodeToString(
+            payload.toString().toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP
         )
         val command = """
             set -eu
@@ -120,9 +120,9 @@ class MarzbanFreeUserProvisioner(
             ?.substringAfter('=')
             ?: error("Marzban returned no user result.")
         val response = JSONObject(
-            String(Base64.getDecoder().decode(encodedResponse), StandardCharsets.UTF_8)
+            String(Base64.decode(encodedResponse, Base64.DEFAULT), StandardCharsets.UTF_8)
         )
-        check(response.optLong("expire") == validated.expiresAt.epochSecond) {
+        check(response.optLong("expire") == validated.expiresAtEpochSeconds) {
             "Marzban returned an unexpected expiration."
         }
         val links = response.optJSONArray("links") ?: JSONArray()

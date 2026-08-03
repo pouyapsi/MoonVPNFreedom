@@ -9,86 +9,544 @@ data class RelayTunnelResult(
     val message: String
 )
 
+data class RelayDnsResult(
+    val success: Boolean,
+    val resolvedAddresses: Set<String>,
+    val message: String
+)
+
+/**
+ * Creates the encrypted main <-> relay management tunnel and forwards only
+ * the panel/config ports selected by MoonVPN. SSH is deliberately excluded.
+ */
 class RelayTunnelService(
     private val executor: SshCommandExecutor = SshCommandExecutor()
 ) {
+    suspend fun verifyDomainBeforeSetup(
+        main: ServerConnectionInfo,
+        domain: String
+    ): RelayDnsResult {
+        val dns = checkDns(main, domain, main.host,
+            "Before Relay setup, the domain must point to the main server.")
+        if (!dns.success) return dns
+        val https = executor.executeDetailedAsRoot(
+            main,
+            "curl -kfsS --max-time 20 --resolve $domain:443:${main.host} https://$domain/ >/dev/null",
+            timeoutSeconds = 30
+        )
+        return if (https.success) dns.copy(
+            message = "Verified: $domain currently points to the main server and HTTPS answers."
+        ) else RelayDnsResult(
+            false,
+            dns.resolvedAddresses,
+            "The domain points to the main server, but its current HTTPS endpoint did not answer: " +
+                (https.error ?: https.stderr)
+        )
+    }
+
+    suspend fun verifyDomainAfterSwitch(
+        main: ServerConnectionInfo,
+        relay: ServerConnectionInfo,
+        domain: String
+    ): RelayDnsResult {
+        val mainView = checkDns(main, domain, relay.host,
+            "The domain has not reached the Relay DNS address yet.")
+        if (!mainView.success) return mainView
+        val relayView = checkDns(relay, domain, relay.host,
+            "The Relay still sees the previous DNS address.")
+        if (!relayView.success) return relayView
+        val publicCheck = executor.executeDetailedAsRoot(
+            main,
+            "curl -fsS --max-time 20 https://$domain/ >/dev/null",
+            timeoutSeconds = 30
+        )
+        return if (publicCheck.success) relayView.copy(
+            message = "DNS points to Relay and public HTTPS reaches the main server through it."
+        ) else RelayDnsResult(
+            false,
+            relayView.resolvedAddresses,
+            "DNS points to Relay, but public HTTPS forwarding is not healthy yet: " +
+                (publicCheck.error ?: publicCheck.stderr)
+        )
+    }
+
     suspend fun configure(
         main: ServerConnectionInfo,
-        relay: ServerConnectionInfo
+        relay: ServerConnectionInfo,
+        domain: String,
+        installedInbounds: List<String>
     ): RelayTunnelResult {
-        require(main.host.matches(hostPattern) && relay.host.matches(hostPattern)) {
-            "Server addresses contain unsupported characters."
+        if (!main.host.matches(hostPattern) || !relay.host.matches(hostPattern) ||
+            !domain.matches(hostPattern)) {
+            return RelayTunnelResult(
+                false,
+                null,
+                "The server address or domain contains unsupported characters."
+            )
         }
-        val listenPort = SecurePortAllocator.allocate(1, emptySet()).single()
-        val mainKey = prepareAndReadPublicKey(main)
-            ?: return RelayTunnelResult(false, null, "Could not create main-server WireGuard key.")
-        val relayKey = prepareAndReadPublicKey(relay)
-            ?: return RelayTunnelResult(false, null, "Could not create Relay WireGuard key.")
+        val ports = classifyPorts(installedInbounds)
+        val mainKeyResult = prepareAndReadPublicKey(main)
+        val mainKey = mainKeyResult.publicKey
+            ?: return RelayTunnelResult(
+                false,
+                null,
+                "Could not prepare the main-server WireGuard key: ${mainKeyResult.error}"
+            )
+        val relayKeyResult = prepareAndReadPublicKey(relay)
+        val relayKey = relayKeyResult.publicKey
+            ?: return RelayTunnelResult(
+                false,
+                null,
+                "Could not prepare the Relay WireGuard key: ${relayKeyResult.error}"
+            )
         if (!keyPattern.matches(mainKey) || !keyPattern.matches(relayKey)) {
             return RelayTunnelResult(false, null, "WireGuard public-key validation failed.")
         }
 
-        val mainResult = executor.executeDetailed(
-            main,
-            configCommand(
-                address = "10.77.0.1/30",
-                peerKey = relayKey,
-                endpoint = "${relay.host}:$listenPort",
-                allowedIp = "10.77.0.2/32",
-                listenPort = listenPort
-            ),
-            timeoutSeconds = 180
-        )
-        if (!mainResult.success) {
-            return RelayTunnelResult(false, null, mainResult.error ?: mainResult.stderr)
+        var listenPort: Int? = null
+        var lastTunnelError = ""
+        val candidatePorts = RELAY_TUNNEL_PORTS.filterNot { it in ports.udp }
+        for (candidate in candidatePorts) {
+            val mainResult = executor.executeDetailedAsRoot(
+                main,
+                configCommand(
+                    address = MAIN_TUNNEL_ADDRESS,
+                    peerKey = relayKey,
+                    endpoint = "${relay.host}:$candidate",
+                    allowedIp = RELAY_TUNNEL_IP,
+                    listenPort = candidate
+                ),
+                timeoutSeconds = 240
+            )
+            if (!mainResult.success) {
+                lastTunnelError = "Main could not listen on UDP/$candidate: " +
+                    (mainResult.error ?: mainResult.stderr)
+                continue
+            }
+            val relayResult = executor.executeDetailedAsRoot(
+                relay,
+                configCommand(
+                    address = RELAY_TUNNEL_ADDRESS,
+                    peerKey = mainKey,
+                    endpoint = "${main.host}:$candidate",
+                    allowedIp = MAIN_TUNNEL_IP,
+                    listenPort = candidate
+                ),
+                timeoutSeconds = 240
+            )
+            if (!relayResult.success) {
+                lastTunnelError = "Relay could not listen on UDP/$candidate: " +
+                    (relayResult.error ?: relayResult.stderr)
+                continue
+            }
+
+            val handshake = executor.executeDetailedAsRoot(
+                relay,
+                """
+                    set -eu
+                    for attempt in 1 2 3 4 5 6; do
+                      ping -c 1 -W 1 $MAIN_TUNNEL_IP >/dev/null 2>&1 || true
+                      now=${'$'}(date +%s)
+                      if wg show moonrelay latest-handshakes | awk -v now="${'$'}now" \
+                        '{ if (${'$'}2 > 0 && now - ${'$'}2 < 90) ok=1 } END { exit !ok }'; then
+                        exit 0
+                      fi
+                      sleep 3
+                    done
+                    echo "No fresh WireGuard handshake on UDP/$candidate." >&2
+                    exit 46
+                """.trimIndent(),
+                timeoutSeconds = 35
+            )
+            if (handshake.success) {
+                listenPort = candidate
+                break
+            }
+            lastTunnelError = handshake.error ?: handshake.stderr
         }
-        val relayResult = executor.executeDetailed(
+
+        val selectedPort = listenPort ?: return configureSshTcpFallback(
+            main = main,
+            relay = relay,
+            domain = domain,
+            tcpPorts = ports.tcp,
+            udpPorts = ports.udp,
+            wireGuardDetail = "No handshake on UDP ports ${candidatePorts.joinToString()}. " +
+                lastTunnelError
+        )
+
+        val forwardResult = executor.executeDetailedAsRoot(
             relay,
-            configCommand(
-                address = "10.77.0.2/30",
-                peerKey = mainKey,
-                endpoint = "${main.host}:$listenPort",
-                allowedIp = "10.77.0.1/32",
-                listenPort = listenPort
-            ),
+            forwardingCommand(ports.tcp, ports.udp, selectedPort),
             timeoutSeconds = 180
         )
-        if (!relayResult.success) {
-            return RelayTunnelResult(false, null, relayResult.error ?: relayResult.stderr)
+        if (!forwardResult.success) {
+            return RelayTunnelResult(false, selectedPort,
+                forwardResult.error ?: forwardResult.stderr)
         }
-        val test = executor.executeDetailed(
-            main,
-            "ping -c 3 -W 3 10.77.0.2 >/dev/null && wg show moonrelay",
-            timeoutSeconds = 30
+
+        val test = executor.executeDetailedAsRoot(
+            relay,
+            """
+                set -eu
+                now=${'$'}(date +%s)
+                wg show moonrelay latest-handshakes | awk -v now="${'$'}now" \
+                  '{ if (${'$'}2 > 0 && now - ${'$'}2 < 90) ok=1 } END { exit !ok }'
+                curl -kfsS --max-time 20 --resolve $domain:443:$MAIN_TUNNEL_IP \
+                  https://$domain/ >/dev/null
+            """.trimIndent(),
+            timeoutSeconds = 45
         )
         return RelayTunnelResult(
             test.success,
-            listenPort,
+            selectedPort,
             test.error ?: test.stderr.ifBlank {
-                if (test.success) "Relay WireGuard tunnel verified." else "Relay tunnel test failed."
+                if (test.success) {
+                    "Relay tunnel, handshake and selective port forwarding were verified."
+                } else {
+                    "WireGuard handshake succeeded on UDP/$selectedPort, but HTTPS through the tunnel failed: " +
+                        (test.error ?: test.stderr).ifBlank { "the main server did not answer through its tunnel address." }
+                }
             }
         )
     }
 
-    private suspend fun prepareAndReadPublicKey(server: ServerConnectionInfo): String? {
-        val result = executor.executeDetailed(
+    /**
+     * Some Iran/international routes block every tested UDP port. In that case
+     * Relay-to-Main SSH can be blocked even when Main-to-Relay SSH works. Main
+     * therefore owns the key and opens restricted remote forwards on Relay.
+     */
+    private suspend fun configureSshTcpFallback(
+        main: ServerConnectionInfo,
+        relay: ServerConnectionInfo,
+        domain: String,
+        tcpPorts: Set<Int>,
+        udpPorts: Set<Int>,
+        wireGuardDetail: String
+    ): RelayTunnelResult {
+        if (tcpPorts.isEmpty()) {
+            return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail No TCP inbound is available for the encrypted SSH fallback."
+            )
+        }
+
+        if (!relay.username.matches(usernamePattern)) {
+            return RelayTunnelResult(false, null, "The Relay SSH username is invalid.")
+        }
+
+        val keyResult = executor.executeDetailedAsRoot(
+            main,
+            """
+                set -eu
+                install -d -m 700 /var/lib/moonvpn-relay
+                if [ ! -s /var/lib/moonvpn-relay/id_ed25519 ]; then
+                  rm -f /var/lib/moonvpn-relay/id_ed25519.pub
+                  ssh-keygen -q -t ed25519 -N '' \
+                    -C moonvpn-relay-tcp -f /var/lib/moonvpn-relay/id_ed25519
+                fi
+                chmod 600 /var/lib/moonvpn-relay/id_ed25519
+                cat /var/lib/moonvpn-relay/id_ed25519.pub
+            """.trimIndent(),
+            timeoutSeconds = 60
+        )
+        val publicKey = keyResult.stdout.lineSequence().map(String::trim)
+            .lastOrNull { sshPublicKeyPattern.matches(it) }
+            ?: return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail SSH fallback key creation failed: " +
+                    (keyResult.error ?: keyResult.stderr.ifBlank { "invalid public key" })
+            )
+
+        val permitListen = tcpPorts.sorted().joinToString(",") {
+            "permitlisten=\"0.0.0.0:$it\""
+        }
+        val authorizedLine = "restrict,port-forwarding,$permitListen $publicKey"
+        val sshCandidatePorts = listOf(8443, 2053, 2087, 2222, relay.port)
+            .distinct()
+            .filterNot(tcpPorts::contains)
+        val sshPortConfig = sshCandidatePorts.joinToString("\n") { "Port $it" }
+            .prependIndent("                ")
+        val sshPortFirewallRules = sshCandidatePorts.joinToString("\n") {
+            "ufw allow $it/tcp comment 'MoonVPN Relay SSH transport'"
+        }.prependIndent("                  ")
+        val authorizeResult = executor.executeDetailedAsRoot(
+            relay,
+            """
+                set -eu
+                relay_user='${relay.username}'
+                relay_home=${'$'}(getent passwd "${'$'}relay_user" | cut -d: -f6)
+                test -n "${'$'}relay_home"
+                if [ -f "${'$'}relay_home/.ssh/authorized_keys" ]; then
+                  sed -i '/ moonvpn-relay-tcp${'$'}/d' "${'$'}relay_home/.ssh/authorized_keys"
+                fi
+                install -d -m 700 /root/.ssh
+                touch /root/.ssh/authorized_keys
+                chmod 600 /root/.ssh/authorized_keys
+                tmp=${'$'}(mktemp)
+                grep -v ' moonvpn-relay-tcp${'$'}' /root/.ssh/authorized_keys > "${'$'}tmp" || true
+                printf '%s\n' '$authorizedLine' >> "${'$'}tmp"
+                cat "${'$'}tmp" > /root/.ssh/authorized_keys
+                rm -f "${'$'}tmp"
+                install -d -m 755 /etc/ssh/sshd_config.d
+                cat > /etc/ssh/sshd_config.d/99-moonvpn-relay.conf <<'MOONVPN_SSHD'
+                GatewayPorts clientspecified
+$sshPortConfig
+                MOONVPN_SSHD
+                sshd -t
+                systemctl reload ssh 2>/dev/null || systemctl reload sshd
+                if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+$sshPortFirewallRules
+                fi
+            """.trimIndent(),
+            timeoutSeconds = 60
+        )
+        if (!authorizeResult.success) {
+            return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail Relay rejected the restricted SSH fallback key: " +
+                    (authorizeResult.error ?: authorizeResult.stderr)
+            )
+        }
+
+        val probeResult = executor.executeDetailedAsRoot(
+            main,
+            """
+                set -u
+                systemctl disable --now moonvpn-relay-tcp-client.service 2>/dev/null || true
+                for ssh_port in ${sshCandidatePorts.joinToString(" ")}; do
+                  timeout --signal=TERM --kill-after=2s 12s \
+                    /usr/bin/ssh -NT -p "${'$'}ssh_port" \
+                    -i /var/lib/moonvpn-relay/id_ed25519 \
+                    -o BatchMode=yes -o ExitOnForwardFailure=yes \
+                    -o ConnectTimeout=8 -o ConnectionAttempts=1 -o IPQoS=none \
+                    -o StrictHostKeyChecking=accept-new \
+                    -o UserKnownHostsFile=/var/lib/moonvpn-relay/known_hosts \
+                    -R 0.0.0.0:80:127.0.0.1:80 root@${relay.host}
+                  result=${'$'}?
+                  if [ "${'$'}result" -eq 124 ]; then
+                    echo "MOON_RELAY_SSH_PORT=${'$'}ssh_port"
+                    exit 0
+                  fi
+                done
+                echo 'No Relay SSH port completed authentication and remote-forward setup.' >&2
+                exit 48
+            """.trimIndent(),
+            timeoutSeconds = ((sshCandidatePorts.size * 15) + 20).toLong()
+        )
+        val selectedSshPort = probeResult.stdout.lineSequence()
+            .map(String::trim)
+            .lastOrNull { it.startsWith("MOON_RELAY_SSH_PORT=") }
+            ?.substringAfter('=')
+            ?.toIntOrNull()
+            ?: return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail Relay SSH transport selection failed: " +
+                    (probeResult.error ?: probeResult.stderr.ifBlank { probeResult.stdout })
+            )
+
+        val forwardArguments = tcpPorts.sorted().joinToString(" ") {
+            "-R 0.0.0.0:$it:127.0.0.1:$it"
+        }
+        val ufwRules = tcpPorts.sorted().joinToString("\n") {
+            "ufw allow $it/tcp comment 'MoonVPN encrypted TCP Relay'"
+        }.prependIndent("                ")
+
+        val cleanupOldRelayService = executor.executeDetailedAsRoot(
+            relay,
+            """
+                systemctl disable --now moonvpn-relay-tcp.service 2>/dev/null || true
+                systemctl disable --now moonvpn-relay-forward.service 2>/dev/null || true
+                while iptables -t nat -C PREROUTING -j MOONVPN_RELAY_NAT 2>/dev/null; do
+                  iptables -t nat -D PREROUTING -j MOONVPN_RELAY_NAT
+                done
+                iptables -t nat -F MOONVPN_RELAY_NAT 2>/dev/null || true
+            """.trimIndent(),
+            timeoutSeconds = 30
+        )
+        if (!cleanupOldRelayService.success) {
+            return RelayTunnelResult(
+                false, null, cleanupOldRelayService.error ?: cleanupOldRelayService.stderr
+            )
+        }
+
+        val serviceResult = executor.executeDetailedAsRoot(
+            main,
+            """
+                set -eu
+                cat > /etc/systemd/system/moonvpn-relay-tcp-client.service <<'MOONVPN_SSH_UNIT'
+                [Unit]
+                Description=MoonVPN reverse encrypted TCP Relay fallback
+                After=network-online.target ssh.service
+                Wants=network-online.target
+
+                [Service]
+                Type=simple
+                ExecStart=/usr/bin/ssh -NT -p $selectedSshPort -i /var/lib/moonvpn-relay/id_ed25519 -o BatchMode=yes -o ExitOnForwardFailure=yes -o ConnectTimeout=12 -o ConnectionAttempts=3 -o IPQoS=none -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/var/lib/moonvpn-relay/known_hosts $forwardArguments root@${relay.host}
+                Restart=always
+                RestartSec=5
+
+                [Install]
+                WantedBy=multi-user.target
+                MOONVPN_SSH_UNIT
+                systemctl daemon-reload
+                systemctl enable moonvpn-relay-tcp-client.service
+                systemctl restart moonvpn-relay-tcp-client.service
+            """.trimIndent(),
+            timeoutSeconds = 60
+        )
+        if (!serviceResult.success) {
+            return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail Encrypted SSH fallback could not start: " +
+                    (serviceResult.error ?: serviceResult.stderr)
+            )
+        }
+
+        val relayVerification = executor.executeDetailedAsRoot(
+            relay,
+            """
+                set -eu
+                if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+$ufwRules
+                fi
+                for attempt in 1 2 3 4 5 6 7 8; do
+                  if ss -ltnH | awk '{print ${'$'}4}' | grep -Eq '(^|:|\\])443${'$'}' && \
+                    curl -kfsS --max-time 8 --resolve $domain:443:127.0.0.1 \
+                      https://$domain/ >/dev/null; then
+                    exit 0
+                  fi
+                  sleep 3
+                done
+                echo 'The reverse SSH session did not create a working HTTPS listener on Relay.' >&2
+                ss -ltnp >&2 || true
+                exit 47
+            """.trimIndent(),
+            timeoutSeconds = 90
+        )
+        if (!relayVerification.success) {
+            val mainStatus = executor.executeDetailedAsRoot(
+                main,
+                "systemctl status moonvpn-relay-tcp-client.service --no-pager -l || true",
+                timeoutSeconds = 30
+            )
+            return RelayTunnelResult(
+                false,
+                null,
+                "$wireGuardDetail Reverse SSH fallback was created but Relay verification failed: " +
+                    (relayVerification.error ?: relayVerification.stderr) + "\n" + mainStatus.stdout
+            )
+        }
+
+        val skippedUdp = if (udpPorts.isEmpty()) "" else
+            " UDP ports ${udpPorts.sorted().joinToString()} cannot use the TCP fallback and were skipped."
+        return RelayTunnelResult(
+            true,
+            main.port,
+            "WireGuard UDP was blocked by the network, so an encrypted persistent SSH " +
+                "Relay was configured and HTTPS was verified.$skippedUdp"
+        )
+    }
+
+    private suspend fun checkDns(
+        source: ServerConnectionInfo,
+        domain: String,
+        expectedIp: String,
+        failureMessage: String
+    ): RelayDnsResult {
+        if (!domain.matches(hostPattern)) {
+            return RelayDnsResult(false, emptySet(), "The domain is missing or invalid.")
+        }
+        val result = executor.executeDetailedAsRoot(
+            source,
+            "getent ahostsv4 $domain | awk '{print ${'$'}1}' | sort -u",
+            timeoutSeconds = 30
+        )
+        val addresses = result.stdout.lineSequence().map(String::trim)
+            .filter(String::isNotBlank).toSet()
+        val success = result.success && expectedIp in addresses
+        return RelayDnsResult(
+            success,
+            addresses,
+            if (success) "DNS verified: $domain -> $expectedIp" else
+                "$failureMessage Current IPv4 results: ${addresses.ifEmpty { setOf("none") }.joinToString()}"
+        )
+    }
+
+    private suspend fun prepareAndReadPublicKey(
+        server: ServerConnectionInfo
+    ): PublicKeyPreparationResult {
+        val result = executor.executeDetailedAsRoot(
             server,
             """
                 set -eu
                 command -v wg >/dev/null || {
-                  apt-get update
-                  DEBIAN_FRONTEND=noninteractive apt-get install -y wireguard-tools
+                  export DEBIAN_FRONTEND=noninteractive
+
+                  # A previous interrupted mobile session may leave apt running.
+                  # Never start a second package operation while dpkg/apt owns a lock.
+                  waited=0
+                  while fuser /var/lib/dpkg/lock-frontend /var/lib/dpkg/lock \
+                    /var/lib/apt/lists/lock /var/cache/apt/archives/lock \
+                    >/dev/null 2>&1; do
+                    if [ "${'$'}waited" -ge 180 ]; then
+                      echo "The package manager is still busy after 180 seconds. Wait for apt/unattended-upgrades to finish, then retry this saved Relay step." >&2
+                      exit 41
+                    fi
+                    sleep 5
+                    waited=${'$'}((waited + 5))
+                  done
+
+                  apt_options="-o Acquire::Retries=3 -o Acquire::http::Timeout=25 -o Acquire::https::Timeout=25 -o DPkg::Lock::Timeout=180"
+                  timeout --signal=TERM --kill-after=15s 210s \
+                    apt-get ${'$'}apt_options update || {
+                      echo "apt update could not finish on this Relay. Check its repository/network access and retry." >&2
+                      exit 42
+                    }
+                  timeout --signal=TERM --kill-after=15s 180s \
+                    apt-get ${'$'}apt_options install -y --no-install-recommends \
+                      wireguard-tools iptables curl || {
+                      echo "wireguard-tools installation failed on this Relay. Retry after its package manager becomes healthy." >&2
+                      exit 43
+                    }
+                }
+                command -v wg >/dev/null || {
+                  echo "wireguard-tools finished without providing the wg command." >&2
+                  exit 44
                 }
                 install -d -m 700 /etc/wireguard
                 if [ ! -s /etc/wireguard/moonrelay.key ]; then
                   umask 077
                   wg genkey > /etc/wireguard/moonrelay.key
                 fi
+                test "${'$'}(wc -c < /etc/wireguard/moonrelay.key)" -ge 44 || {
+                  echo "The generated WireGuard private key is incomplete." >&2
+                  exit 45
+                }
                 wg pubkey < /etc/wireguard/moonrelay.key
             """.trimIndent(),
-            timeoutSeconds = 180
+            timeoutSeconds = 720
         )
-        return result.stdout.lineSequence().map(String::trim).lastOrNull(keyPattern::matches)
+        val publicKey = result.stdout.lineSequence().map(String::trim)
+            .lastOrNull(keyPattern::matches)
+        val stderrDetail = result.stderr.trim().takeIf { it.isNotBlank() }
+        val stdoutDetail = result.stdout.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toList()
+            .takeLast(8)
+            .joinToString("\n")
+            .takeIf { it.isNotBlank() }
+        val detail: String = result.error
+            ?: stderrDetail
+            ?: stdoutDetail
+            ?: "The server did not return a valid WireGuard public key."
+        return PublicKeyPreparationResult(publicKey, detail)
     }
 
     private fun configCommand(
@@ -100,10 +558,6 @@ class RelayTunnelService(
     ) = """
         set -eu
         test -s /etc/wireguard/moonrelay.key
-        if [ -f /etc/wireguard/moonrelay.conf ]; then
-          cp -a /etc/wireguard/moonrelay.conf \
-            /etc/wireguard/moonrelay.conf.moonvpn-backup
-        fi
         private_key=${'$'}(cat /etc/wireguard/moonrelay.key)
         cat > /etc/wireguard/moonrelay.conf <<EOF
         [Interface]
@@ -115,15 +569,117 @@ class RelayTunnelService(
         PublicKey = $peerKey
         Endpoint = $endpoint
         AllowedIPs = $allowedIp
-        PersistentKeepalive = 25
+        PersistentKeepalive = 20
         EOF
         chmod 600 /etc/wireguard/moonrelay.conf
+        if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+          ufw allow $listenPort/udp comment 'MoonVPN encrypted Relay tunnel'
+        fi
         systemctl enable wg-quick@moonrelay
         systemctl restart wg-quick@moonrelay
     """.trimIndent()
 
+    private fun forwardingCommand(
+        tcpPorts: Set<Int>,
+        udpPorts: Set<Int>,
+        tunnelPort: Int
+    ): String {
+        val tcp = tcpPorts.joinToString(",")
+        val udp = udpPorts.joinToString(",")
+        val tcpRules = if (tcp.isBlank()) "true" else """
+            iptables -t nat -A MOONVPN_RELAY_NAT -p tcp -m multiport --dports $tcp -j DNAT --to-destination $MAIN_TUNNEL_IP
+            iptables -A MOONVPN_RELAY_FWD -i ${'$'}public_if -o moonrelay -d $MAIN_TUNNEL_IP -p tcp -m multiport --dports $tcp -j ACCEPT
+        """.trimIndent()
+        val udpRules = if (udp.isBlank()) "true" else """
+            iptables -t nat -A MOONVPN_RELAY_NAT -p udp -m multiport --dports $udp -j DNAT --to-destination $MAIN_TUNNEL_IP
+            iptables -A MOONVPN_RELAY_FWD -i ${'$'}public_if -o moonrelay -d $MAIN_TUNNEL_IP -p udp -m multiport --dports $udp -j ACCEPT
+        """.trimIndent()
+        val firewallRules = "$tcpRules\n$udpRules".prependIndent("            ")
+        val ufwRules = buildList {
+            tcpPorts.forEach { add("ufw allow $it/tcp comment 'MoonVPN Relay forward'") }
+            udpPorts.forEach { add("ufw allow $it/udp comment 'MoonVPN Relay forward'") }
+        }.joinToString("\n").prependIndent("              ")
+        return """
+            set -eu
+            sysctl -w net.ipv4.ip_forward=1 >/dev/null
+            printf 'net.ipv4.ip_forward=1\n' > /etc/sysctl.d/99-moonvpn-relay.conf
+            cat > /usr/local/sbin/moonvpn-relay-forward <<'MOONVPN_RELAY_SCRIPT'
+            #!/bin/sh
+            set -eu
+            public_if=${'$'}(ip -4 route show default | awk 'NR==1 {print ${'$'}5}')
+            test -n "${'$'}public_if"
+            iptables -t nat -N MOONVPN_RELAY_NAT 2>/dev/null || true
+            iptables -t nat -F MOONVPN_RELAY_NAT
+            iptables -N MOONVPN_RELAY_FWD 2>/dev/null || true
+            iptables -F MOONVPN_RELAY_FWD
+            iptables -t nat -C PREROUTING -j MOONVPN_RELAY_NAT 2>/dev/null || \
+              iptables -t nat -I PREROUTING 1 -j MOONVPN_RELAY_NAT
+            iptables -C FORWARD -j MOONVPN_RELAY_FWD 2>/dev/null || \
+              iptables -I FORWARD 1 -j MOONVPN_RELAY_FWD
+$firewallRules
+            iptables -t nat -C POSTROUTING -o moonrelay -d $MAIN_TUNNEL_IP -j MASQUERADE 2>/dev/null || \
+              iptables -t nat -A POSTROUTING -o moonrelay -d $MAIN_TUNNEL_IP -j MASQUERADE
+            iptables -A MOONVPN_RELAY_FWD -i moonrelay -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+            iptables -A MOONVPN_RELAY_FWD -j RETURN
+            MOONVPN_RELAY_SCRIPT
+            chmod 700 /usr/local/sbin/moonvpn-relay-forward
+            cat > /etc/systemd/system/moonvpn-relay-forward.service <<'MOONVPN_RELAY_UNIT'
+            [Unit]
+            Description=MoonVPN selective Relay forwarding
+            After=network-online.target wg-quick@moonrelay.service
+            Wants=network-online.target wg-quick@moonrelay.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/moonvpn-relay-forward
+            RemainAfterExit=yes
+
+            [Install]
+            WantedBy=multi-user.target
+            MOONVPN_RELAY_UNIT
+            systemctl daemon-reload
+            systemctl enable moonvpn-relay-forward.service
+            systemctl restart moonvpn-relay-forward.service
+            if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
+              ufw allow $tunnelPort/udp comment 'MoonVPN Relay tunnel'
+$ufwRules
+            fi
+        """.trimIndent()
+    }
+
+    private fun classifyPorts(specs: List<String>): RelayPorts {
+        val tcp = linkedSetOf(80, 443)
+        val udp = linkedSetOf<Int>()
+        specs.forEach { spec ->
+            val parts = spec.split(':', limit = 2)
+            val protocol = parts.firstOrNull().orEmpty()
+            val port = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
+            when (protocol) {
+                "HYSTERIA2", "WIREGUARD" -> udp += port
+                "SHADOWSOCKS_2022" -> { tcp += port; udp += port }
+                else -> tcp += port
+            }
+        }
+        return RelayPorts(tcp, udp)
+    }
+
+    private data class RelayPorts(val tcp: Set<Int>, val udp: Set<Int>)
+    private data class PublicKeyPreparationResult(
+        val publicKey: String?,
+        val error: String
+    )
+
     private companion object {
+        val RELAY_TUNNEL_PORTS = listOf(51820, 443, 8443, 2053, 2087)
+        const val MAIN_TUNNEL_ADDRESS = "10.77.0.1/30"
+        const val RELAY_TUNNEL_ADDRESS = "10.77.0.2/30"
+        const val MAIN_TUNNEL_IP = "10.77.0.1"
+        const val RELAY_TUNNEL_IP = "10.77.0.2"
         val keyPattern = Regex("^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$")
+        val sshPublicKeyPattern = Regex(
+            "^ssh-ed25519 [A-Za-z0-9+/]+={0,3} moonvpn-relay-tcp$"
+        )
         val hostPattern = Regex("^[A-Za-z0-9.-]+$")
+        val usernamePattern = Regex("^[A-Za-z_][A-Za-z0-9_-]*$")
     }
 }

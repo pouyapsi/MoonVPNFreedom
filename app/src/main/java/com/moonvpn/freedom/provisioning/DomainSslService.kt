@@ -1,5 +1,6 @@
 package com.moonvpn.freedom.provisioning
 
+import android.util.Base64
 import com.moonvpn.freedom.data.network.SshCommandExecutor
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 
@@ -17,10 +18,10 @@ class DomainSslService(
             server,
             """
                 ${plan.dnsCheckCommand}
-                domain=${'$'}(printf '%s' '${java.util.Base64.getEncoder()
-                    .encodeToString(plan.domain.toByteArray())}' | base64 -d)
-                email=${'$'}(printf '%s' '${java.util.Base64.getEncoder()
-                    .encodeToString(plan.email.toByteArray())}' | base64 -d)
+                domain=${'$'}(printf '%s' '${Base64.encodeToString(
+                    plan.domain.toByteArray(), Base64.NO_WRAP)}' | base64 -d)
+                email=${'$'}(printf '%s' '${Base64.encodeToString(
+                    plan.email.toByteArray(), Base64.NO_WRAP)}' | base64 -d)
                 apt-get update
                 DEBIAN_FRONTEND=noninteractive apt-get install -y curl socat
                 test -x /root/.acme.sh/acme.sh ||

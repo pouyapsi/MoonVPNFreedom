@@ -4,14 +4,9 @@ import com.moonvpn.freedom.installer.PanelType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.time.Clock
-import java.time.Duration
-import java.time.Instant
-import java.time.ZoneOffset
 
 class FreePlanPolicyTest {
-    private val now = Instant.parse("2026-07-31T00:00:00Z")
-    private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private val now = 1_775_088_000L
 
     @Test
     fun factoryLocksFreeRequestToSevenDaysWithoutIpLimit() {
@@ -20,18 +15,21 @@ class FreePlanPolicyTest {
             protocol = "vless",
             inboundTag = "VLESS TCP REALITY",
             host = "vpn.example.com",
-            clock = clock
+            nowEpochSeconds = { now }
         )
 
         assertEquals(1, request.inboundTags.size)
         assertEquals(1, request.hosts.size)
         assertEquals(PanelType.MARZBAN, request.panel)
-        assertEquals(Duration.ofDays(7), Duration.between(now, request.expiresAt))
+        assertEquals(FreePlanPolicy.VALIDITY_SECONDS,
+            request.expiresAtEpochSeconds - request.issuedAtEpochSeconds)
     }
 
     @Test(expected = IllegalArgumentException::class)
     fun policyRejectsValidityLongerThanSevenDays() {
-        FreePlanPolicy.validate(validRequest(expiresAt = now.plus(Duration.ofDays(8))))
+        FreePlanPolicy.validate(
+            validRequest(expiresAtEpochSeconds = now + 8L * 24L * 60L * 60L)
+        )
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -68,21 +66,21 @@ class FreePlanPolicyTest {
 
         assertTrue(result is FreeProvisioningResult.Ready)
         assertEquals(
-            now.plus(Duration.ofDays(7)).epochSecond,
+            now + FreePlanPolicy.VALIDITY_SECONDS,
             (result as FreeProvisioningResult.Ready).expireUnixSeconds
         )
     }
 
     private fun validRequest(
         inboundTags: Set<String> = setOf("VLESS TCP REALITY"),
-        expiresAt: Instant = now.plus(Duration.ofDays(7))
+        expiresAtEpochSeconds: Long = now + FreePlanPolicy.VALIDITY_SECONDS
     ) = FreeProvisioningRequest(
         username = "moon_user",
         protocol = "vless",
         inboundTags = inboundTags,
         hosts = setOf("vpn.example.com"),
-        issuedAt = now,
-        expiresAt = expiresAt,
+        issuedAtEpochSeconds = now,
+        expiresAtEpochSeconds = expiresAtEpochSeconds,
         panel = PanelType.MARZBAN
     )
 }

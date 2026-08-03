@@ -3,7 +3,7 @@ package com.moonvpn.freedom.installer
 import com.moonvpn.freedom.data.network.SshCommandExecutor
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import java.nio.charset.StandardCharsets
-import java.util.Base64
+import android.util.Base64
 
 class MarzneshinInstallerAdapter(
     private val executor: SshCommandExecutor = SshCommandExecutor()
@@ -104,7 +104,7 @@ class MarzneshinInstallerAdapter(
             result.error ?: result.stderr)
     }
 
-    private fun encode(value: String): String = Base64.getEncoder().encodeToString(
-        value.toByteArray(StandardCharsets.UTF_8)
+    private fun encode(value: String): String = Base64.encodeToString(
+        value.toByteArray(StandardCharsets.UTF_8), Base64.NO_WRAP
     )
 }

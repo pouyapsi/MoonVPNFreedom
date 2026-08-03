@@ -1,5 +1,8 @@
 package com.moonvpn.freedom.feature.billing
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -9,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -63,7 +67,6 @@ fun PlusPaymentRoute(
             ),
             modifier = Modifier.padding(top = 12.dp)
         )
-
         Button(
             onClick = {
                 val opened = runCatching {
@@ -111,6 +114,16 @@ fun PlusPaymentRoute(
             ),
             modifier = Modifier.padding(top = 12.dp)
         )
+        OutlinedButton(
+            onClick = {
+                copyPlusPaymentValue(context, "TON wallet", state.walletAddress)
+                Toast.makeText(context, localText("آدرس کیف پول کپی شد.", "Wallet address copied.", "Адрес кошелька скопирован.", "钱包地址已复制。"), Toast.LENGTH_SHORT).show()
+            },
+            enabled = state.walletAddress.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) {
+            Text(localText("کپی آدرس کیف پول", "Copy wallet address", "Копировать адрес кошелька", "复制钱包地址"))
+        }
 
         Text(
             text = localText(
@@ -121,6 +134,16 @@ fun PlusPaymentRoute(
             ),
             modifier = Modifier.padding(top = 12.dp)
         )
+        OutlinedButton(
+            onClick = {
+                copyPlusPaymentValue(context, "TON payment tag", state.memoTag)
+                Toast.makeText(context, localText("تگ پرداخت کپی شد.", "Payment tag copied.", "Комментарий платежа скопирован.", "付款备注已复制。"), Toast.LENGTH_SHORT).show()
+            },
+            enabled = state.memoTag.isNotBlank(),
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
+        ) {
+            Text(localText("کپی تگ پرداخت", "Copy payment tag", "Копировать комментарий", "复制付款备注"))
+        }
 
         OutlinedTextField(
             value = state.transactionHash,
@@ -170,4 +193,9 @@ fun PlusPaymentRoute(
             )
         }
     }
+}
+
+private fun copyPlusPaymentValue(context: Context, label: String, value: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
 }

@@ -3,7 +3,6 @@ package com.moonvpn.freedom.provisioning
 import java.net.IDN
 import java.nio.charset.StandardCharsets
 import java.security.SecureRandom
-import java.util.Base64
 
 data class PanelAdminCredentials(
     val username: String,
@@ -109,7 +108,7 @@ object MarzbanPostInstallPlanFactory {
 
     fun generateCredentials(random: SecureRandom = SecureRandom()): PanelAdminCredentials {
         val bytes = ByteArray(18).also(random::nextBytes)
-        val suffix = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+        val suffix = Base64Compat.encode(bytes, urlSafe = true, padding = false)
         return PanelAdminCredentials(
             username = "moon_${suffix.take(10)}",
             password = suffix + "_Aa9!"
@@ -117,9 +116,8 @@ object MarzbanPostInstallPlanFactory {
     }
 
     private fun encode(value: String): String =
-        Base64.getEncoder().encodeToString(value.toByteArray(StandardCharsets.UTF_8))
+        Base64Compat.encode(value.toByteArray(StandardCharsets.UTF_8))
 
     private fun decode(encoded: String): String =
         "${'$'}(printf '%s' '$encoded' | base64 -d)"
 }
-

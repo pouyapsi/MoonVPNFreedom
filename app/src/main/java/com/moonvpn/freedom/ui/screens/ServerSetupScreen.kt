@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,6 +14,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +55,7 @@ fun ServerSetupScreen(navController: NavController) {
     var relayPassword by remember { mutableStateOf(savedServer?.relayPassword.orEmpty()) }
     var relayPort by remember { mutableStateOf((savedServer?.relayPort ?: 22).toString()) }
     var errors by remember { mutableStateOf(emptyList<String>()) }
+    var savedNotice by remember { mutableStateOf(false) }
 
     fun input() = ServerSetupInput(
         serverIp, domain, sslEmail, sshUsername, sshPassword, sshPort,
@@ -59,9 +63,36 @@ fun ServerSetupScreen(navController: NavController) {
         relayPassword, relayPort
     )
 
+    fun saveCurrentServer(): Boolean {
+        val validation = ServerSetupValidator.errors(input())
+        errors = validation
+        if (validation.isNotEmpty()) return false
+        ServerRepository.saveServer(
+            ServerInfo(
+                ip = serverIp.trim(),
+                domain = domain.trim().lowercase(),
+                sslEmail = sslEmail.trim(),
+                sshUsername = sshUsername.trim(),
+                sshPassword = sshPassword,
+                sshPort = sshPort.toInt(),
+                panelUsername = panelUsername.trim(),
+                panelPassword = panelPassword,
+                hasRelay = relayEnabled,
+                relayIp = relayIp.trim(),
+                relayUsername = relayUsername.trim(),
+                relayPassword = relayPassword,
+                relayPort = relayPort.toIntOrNull() ?: 22
+            )
+        )
+        savedNotice = true
+        return true
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -140,28 +171,35 @@ fun ServerSetupScreen(navController: NavController) {
             Text(it, color = MaterialTheme.colorScheme.error)
         }
 
+        if (savedNotice) {
+            Text(
+                localText(
+                    fa = "اطلاعات سرور به‌صورت رمزگذاری‌شده روی این دستگاه ذخیره شد.",
+                    en = "Server information was encrypted and saved on this device.",
+                    ru = "Данные сервера зашифрованы и сохранены на этом устройстве.",
+                    zh = "服务器信息已加密并保存在此设备上。"
+                ),
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
+        OutlinedButton(
+            onClick = { saveCurrentServer() },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                localText(
+                    fa = "ذخیره امن اطلاعات سرور",
+                    en = "Save server information securely",
+                    ru = "Безопасно сохранить данные сервера",
+                    zh = "安全保存服务器信息"
+                )
+            )
+        }
+
         Button(
             onClick = {
-                val validation = ServerSetupValidator.errors(input())
-                errors = validation
-                if (validation.isNotEmpty()) return@Button
-                ServerRepository.saveServer(
-                    ServerInfo(
-                        ip = serverIp.trim(),
-                        domain = domain.trim().lowercase(),
-                        sslEmail = sslEmail.trim(),
-                        sshUsername = sshUsername.trim(),
-                        sshPassword = sshPassword,
-                        sshPort = sshPort.toInt(),
-                        panelUsername = panelUsername.trim(),
-                        panelPassword = panelPassword,
-                        hasRelay = relayEnabled,
-                        relayIp = relayIp.trim(),
-                        relayUsername = relayUsername.trim(),
-                        relayPassword = relayPassword,
-                        relayPort = relayPort.toIntOrNull() ?: 22
-                    )
-                )
+                if (!saveCurrentServer()) return@Button
                 navController.navigate(Routes.ConnectionCheck)
             },
             modifier = Modifier.fillMaxWidth()

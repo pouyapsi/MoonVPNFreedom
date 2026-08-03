@@ -26,6 +26,10 @@ import com.moonvpn.freedom.feature.setup.InboundSelectionScreen
 import com.moonvpn.freedom.feature.delivery.DeliveryReportScreen
 import com.moonvpn.freedom.ui.screens.BuyVpsScreen
 import com.moonvpn.freedom.feature.maintenance.ServerCleanupScreen
+import com.moonvpn.freedom.feature.server.SavedServersScreen
+import com.moonvpn.freedom.feature.testing.ConfigurationCheckScreen
+import com.moonvpn.freedom.feature.plus.PlusDashboardScreen
+import com.moonvpn.freedom.data.license.LicenseRepository
 
 object Routes {
 
@@ -53,6 +57,9 @@ object Routes {
     const val DeliveryReport = "delivery_report"
     const val InfrastructureStore = "infrastructure_store"
     const val ServerCleanup = "server_cleanup"
+    const val SavedServers = "saved_servers"
+    const val ConfigurationCheck = "configuration_check"
+    const val PlusDashboard = "plus_dashboard"
 }
 
 @Composable
@@ -87,7 +94,7 @@ fun Navigation(
                     navController.navigate(Routes.PlusPayment)
                 },
                 onDeveloperActivated = {
-                    navController.navigate(Routes.ServerAvailability) {
+                    navController.navigate(Routes.PlusDashboard) {
                         popUpTo(Routes.Plan)
                     }
                 },
@@ -98,7 +105,7 @@ fun Navigation(
         composable(Routes.PlusPayment) {
             PlusPaymentRoute(
                 onActivated = {
-                    navController.navigate(Routes.ServerAvailability) {
+                    navController.navigate(Routes.PlusDashboard) {
                         popUpTo(Routes.Plan)
                     }
                 }
@@ -156,8 +163,14 @@ fun Navigation(
             DeliveryReportScreen(
                 onBack = navController::popBackStack,
                 onFinished = {
-                    navController.navigate(Routes.Plan) {
+                    val destination = if (LicenseRepository.isPlus()) {
+                        Routes.SavedServers
+                    } else {
+                        Routes.Plan
+                    }
+                    navController.navigate(destination) {
                         popUpTo(Routes.Plan) { inclusive = true }
+                        launchSingleTop = true
                     }
                 }
             )
@@ -171,6 +184,15 @@ fun Navigation(
         }
         composable(Routes.ServerCleanup) {
             ServerCleanupScreen(onBack = navController::popBackStack)
+        }
+        composable(Routes.SavedServers) {
+            SavedServersScreen(navController)
+        }
+        composable(Routes.ConfigurationCheck) {
+            ConfigurationCheckScreen(navController)
+        }
+        composable(Routes.PlusDashboard) {
+            PlusDashboardScreen(navController)
         }
     }
 }

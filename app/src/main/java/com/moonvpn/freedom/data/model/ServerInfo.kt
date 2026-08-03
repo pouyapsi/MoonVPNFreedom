@@ -1,6 +1,8 @@
 package com.moonvpn.freedom.data.model
 
 data class ServerInfo(
+    val id: String = "",
+    val name: String = "",
     val ip: String = "",
     val domain: String = "",
     val sshUsername: String = "",
@@ -14,5 +16,8 @@ data class ServerInfo(
     val relayIp: String = "",
     val relayUsername: String = "",
     val relayPassword: String = "",
-    val relayPort: Int = 22
+    val relayPort: Int = 22,
+    val panelName: String = "",
+    val panelUrl: String = "",
+    val installedInbounds: List<String> = emptyList()
 )

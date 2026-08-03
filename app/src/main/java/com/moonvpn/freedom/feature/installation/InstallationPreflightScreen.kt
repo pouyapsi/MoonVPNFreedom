@@ -29,6 +29,7 @@ import androidx.navigation.NavController
 import com.moonvpn.freedom.installer.InstallationPreflightResult
 import com.moonvpn.freedom.installer.InstallationPreflightService
 import com.moonvpn.freedom.installer.InstallationTransactionEvent
+import com.moonvpn.freedom.installer.InstallationCheckpointRepository
 import com.moonvpn.freedom.installer.PanelInstallationCoordinator
 import com.moonvpn.freedom.installer.PanelInstallerRegistry
 import com.moonvpn.freedom.data.repository.ServerRepository
@@ -53,9 +54,40 @@ fun InstallationPreflightScreen(navController: NavController) {
         mutableStateOf<List<InstallationTransactionEvent>>(emptyList())
     }
     var installationSucceeded by remember { mutableStateOf(false) }
+    var canResume by remember {
+        mutableStateOf(InstallationCheckpointRepository.current() != null)
+    }
     var installedPanelUrl by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
+
+    fun startInstallation(resume: Boolean) {
+        val panel = SetupFlowRepository.current().targetPanel
+        val server = ServerRepository.getServer()
+        if (panel == null || server == null) return
+        installing = true
+        installationSucceeded = false
+        installedPanelUrl = null
+        installationEvents = if (resume) {
+            // Keep completed milestones, but do not duplicate old stack traces and
+            // failure banners every time a recoverable checkpoint is resumed.
+            installationEvents.filter { it.successful == true }
+        } else {
+            emptyList()
+        }
+        scope.launch {
+            val transaction = coordinator.install(
+                panel = panel,
+                savedServer = server,
+                resume = resume,
+                onEvent = { event -> installationEvents = installationEvents + event }
+            )
+            installationSucceeded = transaction.success
+            installedPanelUrl = transaction.panelUrl
+            canResume = transaction.canResume
+            installing = false
+        }
+    }
 
     // Installation and Docker output can be much taller than a phone screen.
     // Keep the newest status visible while still allowing the user to scroll
@@ -94,26 +126,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                 TextButton(
                     onClick = {
                         confirmInstall = false
-                        val panel = SetupFlowRepository.current().targetPanel
-                        val server = ServerRepository.getServer()
-                        if (panel == null || server == null) return@TextButton
-                        installing = true
-                        installationSucceeded = false
-                        installedPanelUrl = null
-                        installationEvents = emptyList()
-                        scope.launch {
-                            val transaction = coordinator.install(
-                                panel = panel,
-                                savedServer = server,
-                                onEvent = { event ->
-                                    installationEvents =
-                                        installationEvents + event
-                                }
-                            )
-                            installationSucceeded = transaction.success
-                            installedPanelUrl = transaction.panelUrl
-                            installing = false
-                        }
+                        startInstallation(resume = false)
                     }
                 ) {
                     Text(localText(fa = "تأیید و نصب", en = "Confirm and install", ru = "Подтвердить", zh = "确认并安装"))
@@ -156,7 +169,7 @@ fun InstallationPreflightScreen(navController: NavController) {
 
         if (checking) {
             CircularProgressIndicator()
-        } else {
+        } else if (result?.ready != true) {
             Button(
                 onClick = {
                     checking = true
@@ -287,6 +300,22 @@ fun InstallationPreflightScreen(navController: NavController) {
                     },
                 modifier = Modifier.padding(top = 8.dp)
             )
+        }
+
+        if (canResume && !installing && !installationSucceeded) {
+            Button(
+                onClick = { startInstallation(resume = true) },
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
+            ) {
+                Text(
+                    localText(
+                        fa = "ادامه از مرحله متوقف‌شده",
+                        en = "Continue from failed step",
+                        ru = "Продолжить с остановленного шага",
+                        zh = "从中断的步骤继续"
+                    )
+                )
+            }
         }
 
         if (installationSucceeded) {

@@ -1,9 +1,12 @@
 package com.moonvpn.freedom.feature.plan
 
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,6 +26,8 @@ fun PlanScreen(navController: NavController) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
@@ -98,36 +103,37 @@ fun PlanScreen(navController: NavController) {
                     modifier = Modifier.padding(top = 8.dp)
                 )
                 OutlinedButton(
-                    onClick = {
-                        navController.navigate(Routes.PlusBenefits)
-                    },
+                    onClick = { navController.navigate(Routes.PlusBenefits) },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
                 ) {
                     Text(
                         localText(
-                            fa = "امکانات Plus — ماهانه ۴ TON",
-                            en = "Plus features — 4 TON / 30 days",
-                            ru = "Plus — 4 TON за 30 дней",
-                            zh = "Plus 功能 — 每 30 天 4 TON"
+                            fa = "امکانات Plus و ورود",
+                            en = "Plus benefits and access",
+                            ru = "Возможности и вход в Plus",
+                            zh = "Plus 权益与访问"
                         )
                     )
                 }
-                if (LicenseRepository.isPlus()) {
-                    OutlinedButton(
-                        onClick = { navController.navigate(Routes.ServerCleanup) },
-                        modifier = Modifier.fillMaxWidth().padding(top = 10.dp)
-                    ) {
-                        Text(localText(
-                            "پاک‌سازی برنامه‌های سرور",
-                            "Clean server applications",
-                            "Очистить приложения сервера",
-                            "清理服务器应用"
-                        ))
-                    }
-                }
             }
+        }
+
+        OutlinedButton(
+            onClick = { navController.navigate(Routes.InfrastructureStore) },
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 18.dp, bottom = 12.dp)
+        ) {
+            Text(
+                localText(
+                    fa = "خرید دامنه و سرور",
+                    en = "Buy domain and server",
+                    ru = "Купить домен и сервер",
+                    zh = "购买域名和服务器"
+                )
+            )
         }
     }
 }

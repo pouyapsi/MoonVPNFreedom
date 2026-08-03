@@ -1,60 +1,33 @@
 package com.moonvpn.freedom.data.ssh
 
+import com.jcraft.jsch.JSch
+import com.jcraft.jsch.Session
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.apache.sshd.client.SshClient
-import org.apache.sshd.client.session.ClientSession
-import java.time.Duration
 
 class SshClientRepositoryImpl : SshClientRepository {
-
     override suspend fun testConnection(
         server: ServerConnectionInfo
-    ): SshConnectionResult {
-
-        return withContext(Dispatchers.IO) {
-
-            val client = SshClient.setUpDefaultClient()
-
-            try {
-                client.start()
-
-                client.connect(
-                    server.username,
-                    server.host,
-                    server.port
-                ).verify(
-                    Duration.ofSeconds(10)
-                )
-
-                .session.use { session ->
-
-                    session.addPasswordIdentity(
-                        server.password
-                    )
-
-                    session.auth().verify(
-                        Duration.ofSeconds(10)
-                    )
-
-                    SshConnectionResult(
-                        success = true,
-                        message = "SSH authentication successful."
-                    )
-                }
-
-            } catch (e: Exception) {
-
-                SshConnectionResult(
-                    success = false,
-                    message = e.message
-                        ?: "SSH connection failed."
-                )
-
-            } finally {
-                client.stop()
+    ): SshConnectionResult = withContext(Dispatchers.IO) {
+        var session: Session? = null
+        try {
+            session = JSch().getSession(server.username, server.host, server.port).apply {
+                setPassword(server.password)
+                setConfig("StrictHostKeyChecking", "no")
+                serverAliveInterval = 5_000
+                serverAliveCountMax = 3
+                connect(CONNECTION_TIMEOUT_MILLIS)
             }
+            SshConnectionResult(true, "SSH authentication successful.")
+        } catch (error: Exception) {
+            SshConnectionResult(false, error.message ?: "SSH connection failed.")
+        } finally {
+            runCatching { session?.disconnect() }
         }
+    }
+
+    private companion object {
+        const val CONNECTION_TIMEOUT_MILLIS = 25_000
     }
 }

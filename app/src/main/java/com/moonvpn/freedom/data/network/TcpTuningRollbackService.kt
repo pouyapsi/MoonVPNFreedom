@@ -36,6 +36,17 @@ class TcpTuningRollbackService(
         val commands =
             buildList {
 
+                if (snapshot.persistentConfigExisted) {
+                    val content = snapshot.persistentConfigBase64
+                    if (content != null && content.matches(Regex("[A-Za-z0-9+/=]{1,65536}"))) {
+                        add("printf '%s' '$content' | base64 -d > /etc/sysctl.d/99-moonvpn-optimization.conf")
+                    } else {
+                        return TcpTuningRollbackResult(false, "The persistent rollback snapshot is invalid.")
+                    }
+                } else {
+                    add("rm -f /etc/sysctl.d/99-moonvpn-optimization.conf")
+                }
+
                 if (qdisc != null) {
                     add(
                         "sysctl -w net.core.default_qdisc=$qdisc"
@@ -50,7 +61,7 @@ class TcpTuningRollbackService(
             }
 
         val result =
-            executor.executeDetailed(
+            executor.executeDetailedAsRoot(
                 server = server,
                 command =
                     """

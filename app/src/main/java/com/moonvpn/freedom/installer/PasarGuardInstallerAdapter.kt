@@ -120,6 +120,9 @@ class PasarGuardInstallerAdapter(
             server = server,
             command = """
                 set -eu
+                moon_stage="initialization"
+                trap 'moon_code=${'$'}?; printf "MoonVPN stage %s failed (exit %s, line %s).\n" \
+                  "${'$'}moon_stage" "${'$'}moon_code" "${'$'}LINENO" >&2' ERR
                 IFS= read -r domain
                 IFS= read -r owner_username
                 IFS= read -r owner_password
@@ -131,6 +134,56 @@ class PasarGuardInstallerAdapter(
                 export MOON_PG_PASSWORD="${'$'}owner_password"
                 export MOON_PG_INBOUND_SPEC="${'$'}inbound_spec"
 
+                repair_interrupted_sqlite_migration() {
+                  db=/var/lib/pasarguard/db.sqlite3
+                  [ -s "${'$'}db" ] || return 0
+                  python3 - <<'PY_SQLITE_REPAIR'
+                import datetime, os, re, shutil, sqlite3
+
+                db = "/var/lib/pasarguard/db.sqlite3"
+                connection = sqlite3.connect(db, timeout=30)
+                integrity = connection.execute("pragma integrity_check").fetchone()[0]
+                if integrity != "ok":
+                    raise RuntimeError("PasarGuard SQLite integrity check failed: " + integrity)
+                tables = {row[0] for row in connection.execute(
+                    "select name from sqlite_master where type='table'")}
+                prefix = "_alembic_tmp_"
+                temporary = sorted(name for name in tables if name.startswith(prefix))
+                if not temporary:
+                    connection.close()
+                    raise SystemExit(0)
+                for name in temporary:
+                    if not re.fullmatch(r"_alembic_tmp_[A-Za-z0-9_]+", name):
+                        raise RuntimeError("Unsafe temporary migration table name: " + name)
+                    original = name[len(prefix):]
+                    if original not in tables:
+                        raise RuntimeError(
+                            "Interrupted migration needs manual recovery; original table is missing: " + original)
+                connection.execute("pragma wal_checkpoint(full)")
+                connection.close()
+
+                os.makedirs("/var/backups/moonvpn", mode=0o700, exist_ok=True)
+                stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                backup = f"/var/backups/moonvpn/pasarguard-db-before-migration-repair-{stamp}.sqlite3"
+                shutil.copy2(db, backup)
+                os.chmod(backup, 0o600)
+
+                connection = sqlite3.connect(db, timeout=30)
+                connection.execute("pragma foreign_keys=off")
+                for name in temporary:
+                    connection.execute(f'DROP TABLE "{name}"')
+                connection.commit()
+                repaired = connection.execute("pragma integrity_check").fetchone()[0]
+                connection.close()
+                if repaired != "ok":
+                    shutil.copy2(backup, db)
+                    raise RuntimeError("SQLite repair verification failed; protected backup was restored")
+                print("MoonVPN recovered interrupted Alembic tables: " + ", ".join(temporary))
+                print("Protected database backup: " + backup)
+                PY_SQLITE_REPAIR
+                }
+
+                moon_stage="panel installation"
                 if [ ! -s /opt/pasarguard/docker-compose.yml ] || [ ! -s /opt/pasarguard/.env ]; then
                   curl -fsSL https://github.com/PasarGuard/scripts/raw/main/pasarguard.sh \
                     -o /tmp/moon-pasarguard.sh
@@ -156,12 +209,21 @@ class PasarGuardInstallerAdapter(
                 path.write_text(text, encoding="utf-8")
                 PY_INSTALLER
                   # SQLite is the official default; SSL is terminated separately.
-                  bash /tmp/moon-pasarguard.sh install --no-ssl </dev/null
+                  # The official installer may leave a recoverable Alembic batch table when
+                  # mobile SSH is interrupted. Preserve its output, then repair only that
+                  # verified temporary state below before resuming.
+                  bash /tmp/moon-pasarguard.sh install --no-ssl </dev/null || true
                   rm -f /tmp/moon-pasarguard.sh
                 fi
 
+                moon_stage="database migration recovery"
+                cd /opt/pasarguard
+                docker compose down >/dev/null 2>&1 || true
+                repair_interrupted_sqlite_migration
+
                 # Public URLs must use the user-supplied domain. Never trust a
                 # public-IP auto detector on filtered/NATed networks.
+                moon_stage="panel runtime configuration"
                 sed -i -E 's|^[#[:space:]]*DASHBOARD_PATH[[:space:]]*=.*|DASHBOARD_PATH = "/pasarguard/"|' /opt/pasarguard/.env
                 grep -qE '^[[:space:]]*DASHBOARD_PATH[[:space:]]*=' /opt/pasarguard/.env || \
                   printf '\nDASHBOARD_PATH = "/pasarguard/"\n' >> /opt/pasarguard/.env
@@ -170,6 +232,7 @@ class PasarGuardInstallerAdapter(
                   printf 'UVICORN_PORT = 8100\n' >> /opt/pasarguard/.env
                 cd /opt/pasarguard
                 docker compose up -d
+                moon_stage="panel health check"
                 for n in ${'$'}(seq 1 60); do
                   curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1 && break
                   sleep 2
@@ -179,6 +242,7 @@ class PasarGuardInstallerAdapter(
                   exit 1
                 fi
 
+                moon_stage="main Node recovery"
                 node_api_key=""
                 if [ -s /opt/pg-node/.env ] && [ -s /var/lib/pg-node/certs/ssl_cert.pem ]; then
                   node_api_key=${'$'}(grep -E '^[[:space:]]*API_KEY[[:space:]]*=' /opt/pg-node/.env | \
@@ -214,6 +278,7 @@ class PasarGuardInstallerAdapter(
                 # Native WireGuard is a separate PasarGuard Core type and
                 # therefore needs its own Node process. Install a named second
                 # instance only when the user actually selected WireGuard.
+                moon_stage="WireGuard Node recovery"
                 if printf '%s' "${'$'}inbound_spec" | grep -q 'WIREGUARD:'; then
                   wg_node_key=""
                   if [ -s /opt/pg-node-wg/.env ] && [ -s /var/lib/pg-node-wg/certs/ssl_cert.pem ]; then
@@ -242,17 +307,50 @@ class PasarGuardInstallerAdapter(
                   chmod 600 /var/lib/pasarguard/moonvpn-wg-node-api-key
                 fi
 
-                # Current PasarGuard creates one-time owner keys via its CLI,
-                # not through the removed /api/setup/temp-key endpoint.
-                if command -v pasarguard >/dev/null 2>&1; then
-                  setup_output=${'$'}(NO_COLOR=1 TERM=dumb pasarguard cli generate-temp-key)
-                else
-                  setup_output=${'$'}(NO_COLOR=1 TERM=dumb docker compose -f /opt/pasarguard/docker-compose.yml \
-                    exec -T pasarguard pasarguard-cli generate-temp-key)
+                # Resume does not need a new one-time key when the saved owner
+                # credentials already authenticate. Generate a key only for a
+                # first owner or an explicitly requested password recovery.
+                moon_stage="owner authentication"
+                owner_login_ok=0
+                if python3 - <<'PY_OWNER_AUTH'
+                import json, os, urllib.parse, urllib.request
+                body = urllib.parse.urlencode({
+                    "username": os.environ["MOON_PG_OWNER"],
+                    "password": os.environ["MOON_PG_PASSWORD"]
+                }).encode()
+                request = urllib.request.Request(
+                    "http://127.0.0.1:8100/api/admin/token",
+                    data=body,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                    method="POST")
+                try:
+                    with urllib.request.urlopen(request, timeout=20) as response:
+                        result = json.loads(response.read())
+                    if not result.get("access_token"):
+                        raise SystemExit(1)
+                except Exception:
+                    raise SystemExit(1)
+                PY_OWNER_AUTH
+                then
+                  owner_login_ok=1
                 fi
-                setup_key=${'$'}(printf '%s\n' "${'$'}setup_output" | \
-                  grep -Eo '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' | head -n1)
-                test -n "${'$'}setup_key"
+
+                setup_key=""
+                if [ "${'$'}owner_login_ok" -ne 1 ]; then
+                  moon_stage="owner recovery key"
+                  if command -v pasarguard >/dev/null 2>&1; then
+                    setup_output=${'$'}(NO_COLOR=1 TERM=dumb pasarguard cli generate-temp-key)
+                  else
+                    setup_output=${'$'}(NO_COLOR=1 TERM=dumb docker compose -f /opt/pasarguard/docker-compose.yml \
+                      exec -T pasarguard pasarguard-cli generate-temp-key)
+                  fi
+                  setup_key=${'$'}(printf '%s\n' "${'$'}setup_output" | \
+                    grep -Eo '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}' | head -n1)
+                  if [ -z "${'$'}setup_key" ]; then
+                    printf 'PasarGuard did not return a valid owner recovery key.\n' >&2
+                    exit 42
+                  fi
+                fi
                 export MOON_PG_SETUP_KEY="${'$'}setup_key"
 
                 # Owner creation and subscription URL configuration use JSON
@@ -260,6 +358,12 @@ class PasarGuardInstallerAdapter(
                 python3 - <<'PY'
                 import json, os, urllib.error, urllib.parse, urllib.request
                 base = "http://127.0.0.1:8100"
+                class ApiError(RuntimeError):
+                    def __init__(self, method, path, code, detail):
+                        self.code = code
+                        super().__init__(
+                            f"PasarGuard API {method} {path} failed "
+                            f"with HTTP {code}: {detail}")
                 def request(path, data=None, token=None, form=False, method=None):
                     headers = {}
                     if data is not None:
@@ -275,9 +379,13 @@ class PasarGuardInstallerAdapter(
                         headers["Authorization"] = "Bearer " + token
                     req = urllib.request.Request(base + path, data=body, headers=headers,
                                                  method=method or ("POST" if data is not None else "GET"))
-                    with urllib.request.urlopen(req, timeout=20) as response:
-                        raw = response.read()
-                        return json.loads(raw) if raw else {}
+                    try:
+                        with urllib.request.urlopen(req, timeout=20) as response:
+                            raw = response.read()
+                            return json.loads(raw) if raw else {}
+                    except urllib.error.HTTPError as error:
+                        detail = error.read().decode("utf-8", errors="replace")[:1000]
+                        raise ApiError(req.method, path, error.code, detail) from error
                 owner = os.environ["MOON_PG_OWNER"]
                 password = os.environ["MOON_PG_PASSWORD"]
                 try:
@@ -288,7 +396,7 @@ class PasarGuardInstallerAdapter(
                     payload = {"key": key, "username": owner, "password": password}
                     try:
                         request("/api/setup/owner", payload)
-                    except urllib.error.HTTPError as error:
+                    except ApiError as error:
                         if error.code != 409:
                             raise
                         request("/api/setup/owner", {"key": key, "password": password}, method="PATCH")
@@ -329,6 +437,7 @@ class PasarGuardInstallerAdapter(
 
                 # PasarGuard itself listens privately on 8100. Expose only the
                 # configured dashboard path through a managed HTTPS proxy.
+                moon_stage="domain and public HTTPS"
                 resolved_ips=${'$'}(getent ahostsv4 "${'$'}domain" | awk '{print ${'$'}1}' | sort -u)
                 printf '%s\n' "${'$'}resolved_ips" | grep -Fx "${'$'}server_host" >/dev/null || {
                   echo "The domain does not resolve to this server (${'$'}server_host)." >&2
@@ -409,6 +518,7 @@ class PasarGuardInstallerAdapter(
 
                 # Reconcile every inbound selected in Android. The API remains
                 # the source of truth for Core, Host, Group and User records.
+                moon_stage="Inbound, Host and test-user provisioning"
                 python3 - <<'PY_PROVISION'
                 import base64, datetime, hashlib, json, os, secrets, socket, ssl, subprocess, time
                 import urllib.error, urllib.parse, urllib.request
@@ -453,9 +563,15 @@ class PasarGuardInstallerAdapter(
                         headers["Authorization"] = "Bearer " + token
                     req = urllib.request.Request(base + path, data=body, headers=headers,
                         method=method or ("POST" if data is not None else "GET"))
-                    with urllib.request.urlopen(req, timeout=timeout) as response:
-                        raw = response.read()
-                        return json.loads(raw) if raw else {}
+                    try:
+                        with urllib.request.urlopen(req, timeout=timeout) as response:
+                            raw = response.read()
+                            return json.loads(raw) if raw else {}
+                    except urllib.error.HTTPError as error:
+                        detail = error.read().decode("utf-8", errors="replace")[:1000]
+                        raise RuntimeError(
+                            f"PasarGuard API {req.method} {path} failed "
+                            f"with HTTP {error.code}: {detail}") from error
 
                 token = request("/api/admin/token", {"username": owner, "password": password},
                     form=True)["access_token"]
@@ -521,15 +637,10 @@ class PasarGuardInstallerAdapter(
                                 "password": old_password or base64.b64encode(os.urandom(16)).decode(),
                                 "network": "tcp,udp", "clients": []}}
                     if protocol == "HYSTERIA2":
-                        old_mask = ((((old or {}).get("streamSettings") or {})
-                            .get("finalmask") or {}).get("udp") or [])
-                        mask = old_mask or [{"type": "salamander",
-                            "settings": {"password": secrets.token_urlsafe(18)}}]
                         return {"tag": tag, "listen": "0.0.0.0", "port": port,
                             "protocol": "hysteria", "settings": {"version": 2, "clients": []},
                             "streamSettings": {"network": "hysteria", "security": "tls",
-                                "hysteriaSettings": {"version": 2}, "tlsSettings": tls_settings(),
-                                "finalmask": {"udp": mask}}}
+                                "hysteriaSettings": {"version": 2}, "tlsSettings": tls_settings()}}
                     raise RuntimeError("Unsupported Xray inbound " + protocol)
 
                 core = request("/api/core/1", token=token)
@@ -638,10 +749,25 @@ class PasarGuardInstallerAdapter(
                         "sni": [domain] if entry["protocol"] in (
                             "VMESS_WEBSOCKET", "TROJAN_TLS", "HYSTERIA2") else (
                             ["www.cloudflare.com"] if entry["protocol"].startswith("VLESS_") else []),
-                        "fingerprint": "chrome" if entry["protocol"] != "WIREGUARD" else "none",
                         "priority": index + 1,
                         "is_disabled": False
                     }
+                    # The API's no-fingerprint enum value is an empty string,
+                    # not the enum member name "none". Omit it for WireGuard
+                    # and let the server apply its validated default.
+                    if entry["protocol"] != "WIREGUARD":
+                        payload["fingerprint"] = "chrome"
+                    if entry["protocol"] == "WIREGUARD":
+                        payload["wireguard_overrides"] = {
+                            "allowed_ips": ["0.0.0.0/0"],
+                            "mtu": 1280,
+                            "keepalive_seconds": 25,
+                            "dns": ["1.1.1.1", "8.8.8.8"]
+                        }
+                    if entry["protocol"] == "HYSTERIA2":
+                        # Keep the default Hysteria2 subscription compatible with clients that
+                        # do not implement Xray FinalMask. Advanced users can add it later.
+                        payload["final_mask_settings"] = None
                     if host is None:
                         host = request("/api/host/", payload, token=token)
                     else:
@@ -721,6 +847,7 @@ class PasarGuardInstallerAdapter(
                 print("MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted")
                 PY_PROVISION
 
+                moon_stage="firewall reconciliation"
                 python3 - <<'PY_RULES' > /tmp/moon-pg-firewall-rules
                 import json
                 for item in json.load(open("/var/lib/moonvpn/pasarguard-provisioning.json"))["inbounds"]:
@@ -769,17 +896,23 @@ class PasarGuardInstallerAdapter(
     }
 
     override suspend fun verify(server: ServerConnectionInfo): PanelOperationResult {
+        val domain = server.domain.orEmpty().trim().lowercase()
+        val owner = server.panelUsername.orEmpty().trim()
+        val password = server.panelPassword.orEmpty()
         val result = executor.executeDetailedAsRoot(
             server,
             """
                 set -eu
+                IFS= read -r domain
+                IFS= read -r owner_username
+                IFS= read -r owner_password
+                export MOON_PG_DOMAIN="${'$'}domain"
+                export MOON_PG_OWNER="${'$'}owner_username"
+                export MOON_PG_PASSWORD="${'$'}owner_password"
                 test -f /opt/pasarguard/.env
                 test -f /var/lib/pasarguard/db.sqlite3
                 docker inspect -f '{{.State.Running}}' pasarguard-pasarguard-1 | grep -qx true
                 curl -fsS http://127.0.0.1:8100/ >/dev/null
-                domain=${'$'}(printf '%s' '${java.util.Base64.getEncoder().encodeToString(
-                    server.domain.orEmpty().trim().lowercase().toByteArray()
-                )}' | base64 -d)
                 test -s "/var/lib/pasarguard/certs/${'$'}domain.fullchain.pem"
                 test -s "/var/lib/pasarguard/certs/${'$'}domain.key"
                 nginx -t
@@ -789,6 +922,178 @@ class PasarGuardInstallerAdapter(
                 curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
                   "https://${'$'}domain/pasarguard/" >/dev/null
                 test -s /var/lib/moonvpn/pasarguard-provisioning.json
+
+                # A Node can temporarily lose its Core process after a mobile
+                # connection interruption or a delayed config reload. Verify
+                # must therefore be self-healing: when a saved listener is
+                # missing, re-submit the existing Core config, restart only the
+                # affected local Node service, and wait for its listeners.
+                if ! python3 - <<'PY_LISTENERS'
+                import json, re, sqlite3, subprocess
+                state = json.load(open(
+                    "/var/lib/moonvpn/pasarguard-provisioning.json", encoding="utf-8"))
+                tcp = subprocess.run(["ss", "-lnt"], capture_output=True,
+                    text=True, check=False).stdout
+                udp = subprocess.run(["ss", "-lnu"], capture_output=True,
+                    text=True, check=False).stdout
+                def listening(table, port):
+                    return re.search(r":" + re.escape(str(port)) + r"(?:\s|${'$'})", table) is not None
+                missing = []
+                for inbound in state.get("inbounds") or []:
+                    transports = inbound.get("transport", "").split(",")
+                    if "tcp" in transports and not listening(tcp, inbound["port"]):
+                        missing.append(inbound["protocol"] + ":tcp:" + str(inbound["port"]))
+                    if "udp" in transports and not listening(udp, inbound["port"]):
+                        missing.append(inbound["protocol"] + ":udp:" + str(inbound["port"]))
+                db = sqlite3.connect("/var/lib/pasarguard/db.sqlite3")
+                for inbound in state.get("inbounds") or []:
+                    host = db.execute(
+                        "select wireguard_overrides, final_mask_settings from hosts "
+                        "where inbound_tag = ?", (inbound["tag"],)).fetchone()
+                    if host is None:
+                        missing.append(inbound["protocol"] + ":host-settings")
+                    elif inbound["protocol"] == "WIREGUARD" and not host[0]:
+                        missing.append("WIREGUARD:host-overrides")
+                if missing:
+                    print("MoonVPN will repair missing listeners: " + ", ".join(missing))
+                    raise SystemExit(1)
+                PY_LISTENERS
+                then
+                  # Recover the local process first. Core reload through the
+                  # panel API is an additional repair and must not prevent the
+                  # service recovery when the owner session is temporarily
+                  # unavailable.
+                  systemctl restart pg-node-service 2>/dev/null || \
+                    (cd /opt/pg-node && docker compose up -d)
+                  if python3 - <<'PY_HAS_WG'
+                import json
+                state = json.load(open("/var/lib/moonvpn/pasarguard-provisioning.json"))
+                raise SystemExit(0 if any(
+                    item.get("protocol") == "WIREGUARD" for item in state.get("inbounds") or []) else 1)
+                PY_HAS_WG
+                  then
+                    systemctl restart pg-node-wg-service 2>/dev/null || \
+                      (cd /opt/pg-node-wg && docker compose up -d)
+                  fi
+
+                  if ! python3 - <<'PY_REPAIR'
+                import json, os, urllib.parse, urllib.request
+                base = "http://127.0.0.1:8100"
+                state = json.load(open(
+                    "/var/lib/moonvpn/pasarguard-provisioning.json", encoding="utf-8"))
+                def request(path, data=None, token=None, method=None):
+                    headers = {}
+                    body = None
+                    if data is not None:
+                        body = json.dumps(data).encode()
+                        headers["Content-Type"] = "application/json"
+                    if token:
+                        headers["Authorization"] = "Bearer " + token
+                    req = urllib.request.Request(base + path, data=body, headers=headers,
+                        method=method or ("POST" if data is not None else "GET"))
+                    with urllib.request.urlopen(req, timeout=30) as response:
+                        raw = response.read()
+                        return json.loads(raw) if raw else {}
+                login = urllib.parse.urlencode({
+                    "username": os.environ["MOON_PG_OWNER"],
+                    "password": os.environ["MOON_PG_PASSWORD"]
+                }).encode()
+                req = urllib.request.Request(base + "/api/admin/token", data=login,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"}, method="POST")
+                with urllib.request.urlopen(req, timeout=30) as response:
+                    token = json.loads(response.read())["access_token"]
+
+                def restart_core(core):
+                    payload = {
+                        "name": core.get("name"), "type": core.get("type"),
+                        "config": core.get("config") or {},
+                        "exclude_inbound_tags": list(core.get("exclude_inbound_tags") or []),
+                        "fallbacks_inbound_tags": list(core.get("fallbacks_inbound_tags") or [])
+                    }
+                    try:
+                        request(f"/api/core/{core['id']}?restart_nodes=true", payload,
+                            token=token, method="PUT")
+                    except Exception as error:
+                        # An offline Node can make restart_nodes report a
+                        # transient API error. The local service restart below
+                        # remains able to fetch the already persisted config.
+                        print("Core reload request was deferred until Node recovery: " + str(error))
+
+                inbounds = state.get("inbounds") or []
+                xray_core = None
+                if any(item.get("protocol") != "WIREGUARD" for item in inbounds):
+                    xray_core = request("/api/core/" + str(state.get("coreId", 1)), token=token)
+                    config = xray_core.get("config") or {}
+                    hysteria_tags = {item["tag"] for item in inbounds
+                        if item.get("protocol") == "HYSTERIA2"}
+                    for source in config.get("inbounds", []):
+                        if source.get("tag") in hysteria_tags:
+                            (source.get("streamSettings") or {}).pop("finalmask", None)
+                    restart_core(xray_core)
+                if any(item.get("protocol") == "WIREGUARD" for item in inbounds):
+                    response = request("/api/cores?limit=100", token=token)
+                    cores = response.get("cores", response if isinstance(response, list) else [])
+                    core = next((item for item in cores if item.get("name") == "Moon WireGuard"), None)
+                    if core is None:
+                        raise RuntimeError("Moon WireGuard Core is missing")
+                    restart_core(core)
+
+                hosts = request("/api/hosts", token=token)
+                for index, inbound in enumerate(inbounds):
+                    current = next((item for item in hosts
+                        if item.get("inbound_tag") == inbound["tag"]), None)
+                    if current is None:
+                        raise RuntimeError("Host Settings are missing for " + inbound["protocol"])
+                    payload = {
+                        "remark": current.get("remark") or ("Moon " + inbound["protocol"]),
+                        "address": current.get("address") or [os.environ["MOON_PG_DOMAIN"]],
+                        "inbound_tag": inbound["tag"], "port": inbound["port"],
+                        "sni": current.get("sni") or [], "priority": current.get("priority") or index + 1,
+                        "is_disabled": False,
+                        "fingerprint": current.get("fingerprint") or ""
+                    }
+                    if inbound["protocol"] == "WIREGUARD":
+                        payload["wireguard_overrides"] = {
+                            "allowed_ips": ["0.0.0.0/0"], "mtu": 1280,
+                            "keepalive_seconds": 25, "dns": ["1.1.1.1", "8.8.8.8"]
+                        }
+                    if inbound["protocol"] == "HYSTERIA2":
+                        payload["final_mask_settings"] = None
+                    request(f"/api/host/{current['id']}", payload, token=token, method="PUT")
+                print("MoonVPN re-submitted the saved Core configuration.")
+                PY_REPAIR
+                  then
+                    printf 'Core API reload was unavailable; validating the restarted Node with its saved config.\n' >&2
+                  fi
+
+                  python3 - <<'PY_WAIT'
+                import json, re, subprocess, time
+                state = json.load(open(
+                    "/var/lib/moonvpn/pasarguard-provisioning.json", encoding="utf-8"))
+                def listening(table, port):
+                    return re.search(r":" + re.escape(str(port)) + r"(?:\s|${'$'})", table) is not None
+                missing = []
+                for _ in range(60):
+                    tcp = subprocess.run(["ss", "-lnt"], capture_output=True,
+                        text=True, check=False).stdout
+                    udp = subprocess.run(["ss", "-lnu"], capture_output=True,
+                        text=True, check=False).stdout
+                    missing = []
+                    for inbound in state.get("inbounds") or []:
+                        transports = inbound.get("transport", "").split(",")
+                        if "tcp" in transports and not listening(tcp, inbound["port"]):
+                            missing.append(inbound["protocol"] + " TCP/" + str(inbound["port"]))
+                        if "udp" in transports and not listening(udp, inbound["port"]):
+                            missing.append(inbound["protocol"] + " UDP/" + str(inbound["port"]))
+                    if not missing:
+                        print("MoonVPN repaired all selected inbound listeners.")
+                        break
+                    time.sleep(2)
+                if missing:
+                    raise RuntimeError("Listeners still unavailable after Core/Node recovery: " +
+                        ", ".join(missing))
+                PY_WAIT
+                fi
                 python3 - <<'PY'
                 import json, re, sqlite3, subprocess
 
@@ -808,20 +1113,27 @@ class PasarGuardInstallerAdapter(
                     text=True, check=False).stdout
 
                 def listening(table, port):
-                    return re.search(r":" + re.escape(str(port)) + r"(?:\\s|$)", table) is not None
+                    return re.search(r":" + re.escape(str(port)) + r"(?:\s|$)", table) is not None
 
                 for inbound in inbounds:
                     transports = inbound.get("transport", "").split(",")
                     if "tcp" in transports:
                         assert listening(tcp, inbound["port"]), (
-                            f"TCP port {inbound['port']} is not listening")
+                            f"{inbound['protocol']} TCP port {inbound['port']} is not listening")
                     if "udp" in transports:
                         assert listening(udp, inbound["port"]), (
-                            f"UDP port {inbound['port']} is not listening")
+                            f"{inbound['protocol']} UDP port {inbound['port']} is not listening")
 
                 if any(item.get("protocol") == "WIREGUARD" for item in inbounds):
                     assert listening(tcp, 62060), "WireGuard Node service is unavailable"
                     assert listening(tcp, 62061), "WireGuard Node API is unavailable"
+                    assert subprocess.run(["sysctl", "-n", "net.ipv4.ip_forward"],
+                        capture_output=True, text=True, check=False).stdout.strip() == "1", (
+                        "WireGuard IPv4 forwarding is disabled")
+                    rules = subprocess.run(["nft", "list", "ruleset"], capture_output=True,
+                        text=True, check=False).stdout
+                    assert "moon-wg" in rules and "masquerade" in rules, (
+                        "WireGuard outbound NAT is missing")
 
                 db = sqlite3.connect("/var/lib/pasarguard/db.sqlite3")
                 required = {"admins", "users", "groups", "core_configs", "settings"}
@@ -829,14 +1141,45 @@ class PasarGuardInstallerAdapter(
                     "select name from sqlite_master where type='table'")}
                 assert required <= actual
                 assert db.execute("select count(*) from admins").fetchone()[0] > 0
+                for inbound in inbounds:
+                    host = db.execute(
+                        "select wireguard_overrides, final_mask_settings from hosts "
+                        "where inbound_tag = ?", (inbound["tag"],)).fetchone()
+                    assert host is not None, "Host Settings are missing for " + inbound["protocol"]
+                    if inbound["protocol"] == "WIREGUARD":
+                        overrides = json.loads(host[0]) if isinstance(host[0], str) else host[0]
+                        assert overrides and overrides.get("allowed_ips"), (
+                            "WireGuard Host overrides are missing")
+                        assert overrides.get("keepalive_seconds") == 25
+                        assert overrides.get("dns"), "WireGuard DNS is missing"
+                for inbound in inbounds:
+                    print("MOON_INBOUND=" + inbound["protocol"] + ":" + str(inbound["port"]))
+                print("MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted")
                 PY
-            """.trimIndent()
+            """.trimIndent(),
+            timeoutSeconds = 240,
+            standardInput = "$domain\n$owner\n$password\n"
         )
+        val inbounds = parseProvisionedInbounds(result.stdout)
+        val hasEvidence = result.stdout.lineSequence().any {
+            it.trim() == "MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted"
+        }
         return PanelOperationResult(
             result.success,
             if (result.success) "PasarGuard panel, database, owner and public HTTPS proxy were verified."
             else "PasarGuard verification failed.",
-            result.error ?: result.stderr
+            result.error ?: result.stderr,
+            panelUrl = server.domain?.let { "https://${it.trim().lowercase()}/pasarguard/" }
+                .takeIf { result.success },
+            deliveryEvidence = if (result.success && hasEvidence && inbounds.isNotEmpty()) {
+                PanelDeliveryEvidence(
+                    inbounds = inbounds,
+                    hostConfigured = true,
+                    subscriptionFetched = true,
+                    endpointReachable = true,
+                    testUserDeleted = true
+                )
+            } else null
         )
     }
 

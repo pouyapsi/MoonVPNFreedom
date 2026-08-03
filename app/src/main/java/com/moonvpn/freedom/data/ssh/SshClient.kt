@@ -6,12 +6,6 @@ import com.jcraft.jsch.Session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.apache.sshd.client.channel.ClientChannelEvent
-import org.apache.sshd.client.session.ClientSession
-import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
-import java.time.Duration
-import java.util.EnumSet
 
 class SshClient {
 
@@ -45,33 +39,6 @@ class SshClient {
         } finally {
             runCatching { session?.disconnect() }
         }
-    }
-
-    suspend fun executeCommand(
-        session: ClientSession,
-        command: String
-    ): CommandResult {
-
-        val stdout = ByteArrayOutputStream()
-        val stderr = ByteArrayOutputStream()
-
-        val channel = session.createExecChannel(command)
-
-        channel.out = stdout
-        channel.err = stderr
-
-        channel.open().verify(Duration.ofSeconds(10))
-
-        channel.waitFor(
-            EnumSet.of(ClientChannelEvent.CLOSED),
-            Duration.ofSeconds(30)
-        )
-
-        return CommandResult(
-            exitCode = channel.exitStatus ?: -1,
-            stdout = stdout.toString(StandardCharsets.UTF_8),
-            stderr = stderr.toString(StandardCharsets.UTF_8)
-        )
     }
 
     private companion object {

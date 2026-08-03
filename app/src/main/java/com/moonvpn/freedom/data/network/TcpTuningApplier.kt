@@ -25,20 +25,35 @@ class TcpTuningApplier(
                 OptimizationActionType.ENABLE_BBR ->
                     """
                     set -e
-                    sysctl -w net.ipv4.tcp_congestion_control=bbr
+                    modprobe tcp_bbr
+                    install -d -m 0755 /etc/sysctl.d
+                    printf '%s\n' 'net.ipv4.tcp_congestion_control = bbr' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
+                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
                     """.trimIndent()
 
                 OptimizationActionType.SET_FQ_QDISC ->
                     """
                     set -e
-                    sysctl -w net.core.default_qdisc=fq
+                    modprobe sch_fq
+                    install -d -m 0755 /etc/sysctl.d
+                    printf '%s\n' 'net.core.default_qdisc = fq' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
+                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
                     """.trimIndent()
 
                 OptimizationActionType.ENABLE_BBR_AND_FQ ->
                     """
                     set -e
-                    sysctl -w net.core.default_qdisc=fq
-                    sysctl -w net.ipv4.tcp_congestion_control=bbr
+                    modprobe tcp_bbr
+                    modprobe sch_fq
+                    install -d -m 0755 /etc/sysctl.d
+                    printf '%s\n' 'net.core.default_qdisc = fq' 'net.ipv4.tcp_congestion_control = bbr' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
+                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
+                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
                     """.trimIndent()
 
                 OptimizationActionType.NO_CHANGE ->
@@ -46,7 +61,7 @@ class TcpTuningApplier(
             }
 
         val result =
-            executor.executeDetailed(
+            executor.executeDetailedAsRoot(
                 server = server,
                 command = command
             )

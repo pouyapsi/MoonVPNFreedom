@@ -12,7 +12,9 @@ class OptimizationWorkflow(
     private val comparisonEngine: OptimizationComparisonEngine =
         OptimizationComparisonEngine(),
     private val decisionEngine: OptimizationDecisionEngine =
-        OptimizationDecisionEngine()
+        OptimizationDecisionEngine(),
+    private val rollbackService: TcpTuningRollbackService =
+        TcpTuningRollbackService()
 ) {
 
     suspend fun execute(
@@ -80,22 +82,34 @@ class OptimizationWorkflow(
                 comparison
             )
 
+        val rollback = if (decision == OptimizationDecision.ROLLBACK) {
+            tuning.snapshot?.let { rollbackService.rollback(server, it) }
+        } else {
+            null
+        }
+
+        val finalDecision = if (decision == OptimizationDecision.ROLLBACK && rollback?.success != true) {
+            OptimizationDecision.INCONCLUSIVE
+        } else {
+            decision
+        }
+
         return OptimizationWorkflowResult(
             beforeBenchmark = before,
             tuning = tuning,
             afterBenchmark = after,
             comparison = comparison,
-            decision = decision,
+            decision = finalDecision,
             message =
-                when (decision) {
+                when (finalDecision) {
                     OptimizationDecision.KEEP ->
                         "Optimization improved network quality."
 
                     OptimizationDecision.ROLLBACK ->
-                        "Optimization reduced network quality."
+                        "Optimization reduced network quality, so the previous settings were restored."
 
                     OptimizationDecision.INCONCLUSIVE ->
-                        "The result was inconclusive."
+                        rollback?.message ?: "The result was inconclusive."
                 }
         )
     }

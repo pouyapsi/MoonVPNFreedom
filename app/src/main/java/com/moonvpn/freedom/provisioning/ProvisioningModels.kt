@@ -1,16 +1,14 @@
 package com.moonvpn.freedom.provisioning
 
 import com.moonvpn.freedom.installer.PanelType
-import java.time.Clock
-import java.time.Instant
 
 data class FreeProvisioningRequest(
     val username: String,
     val protocol: String,
     val inboundTags: Set<String>,
     val hosts: Set<String>,
-    val issuedAt: Instant,
-    val expiresAt: Instant,
+    val issuedAtEpochSeconds: Long,
+    val expiresAtEpochSeconds: Long,
     val panel: PanelType
 ) {
     companion object {
@@ -19,17 +17,17 @@ data class FreeProvisioningRequest(
             protocol: String,
             inboundTag: String,
             host: String,
-            clock: Clock = Clock.systemUTC()
+            nowEpochSeconds: () -> Long = { System.currentTimeMillis() / 1_000L }
         ): FreeProvisioningRequest {
-            val now = clock.instant()
+            val now = nowEpochSeconds()
             return FreePlanPolicy.validate(
                 FreeProvisioningRequest(
                     username = username,
                     protocol = protocol,
                     inboundTags = setOf(inboundTag),
                     hosts = setOf(host),
-                    issuedAt = now,
-                    expiresAt = FreePlanPolicy.expiresAt(clock),
+                    issuedAtEpochSeconds = now,
+                    expiresAtEpochSeconds = FreePlanPolicy.expiresAt(now),
                     panel = FreePlanPolicy.PANEL
                 )
             )

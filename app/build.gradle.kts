@@ -32,7 +32,8 @@ packaging {
 
     defaultConfig {
         applicationId = "com.moonvpn.freedom"
-        minSdk = 26
+        // BlueStacks Nougat/Marshmallow instances and older test devices.
+        minSdk = 23
         targetSdk = 36
 
         versionCode =
@@ -94,7 +95,6 @@ dependencies {
 
     implementation(platform(libs.androidx.compose.bom))
 
-    implementation("org.apache.sshd:sshd-core:2.15.0")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)

@@ -16,7 +16,7 @@ class FreeProvisioningService(
             val validated = FreePlanPolicy.validate(request)
             FreeProvisioningResult.Ready(
                 request = validated,
-                expireUnixSeconds = validated.expiresAt.epochSecond
+                expireUnixSeconds = validated.expiresAtEpochSeconds
             )
         }.getOrElse { error ->
             FreeProvisioningResult.Blocked(
