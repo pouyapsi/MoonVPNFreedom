@@ -44,7 +44,7 @@ fun TonPaymentScreen(
             }
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = "TON Payment",
+                text = "GRAM (Toncoin) Payment",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = TonGold
@@ -69,7 +69,7 @@ fun TonPaymentScreen(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "Price: 4 TON / 30 days",
+                    text = "Price: 4 GRAM (Toncoin) / 30 days",
                     fontSize = 14.sp,
                     color = TonGold,
                     fontWeight = FontWeight.SemiBold

@@ -1,5 +1,6 @@
 package com.moonvpn.freedom.data.remote
 
+import com.moonvpn.freedom.data.auth.AuthSessionRepository
 import com.moonvpn.freedom.data.model.Constants
 import com.moonvpn.freedom.data.remote.dto.LicenseResponse
 import com.moonvpn.freedom.data.remote.dto.PaymentVerificationRequest
@@ -26,6 +27,9 @@ class HttpMoonVpnApi : MoonVpnApi {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Accept", "application/json")
+                AuthSessionRepository.authorizationHeader()?.let {
+                    setRequestProperty("Authorization", it)
+                }
             }
             try {
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }

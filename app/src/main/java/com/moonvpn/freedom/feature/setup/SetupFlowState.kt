@@ -1,5 +1,6 @@
 package com.moonvpn.freedom.feature.setup
 
+import com.moonvpn.freedom.data.license.PlanType
 import com.moonvpn.freedom.installer.PanelType
 import com.moonvpn.freedom.provisioning.InboundChoice
 import com.moonvpn.freedom.provisioning.IranInboundRecommender
@@ -11,6 +12,7 @@ enum class SetupMode {
 }
 
 data class SetupFlowState(
+    val plan: PlanType? = null,
     val mode: SetupMode? = null,
     val sourcePanel: PanelType? = null,
     val targetPanel: PanelType? = null,
@@ -24,13 +26,17 @@ object SetupFlowRepository {
     fun current(): SetupFlowState = state
 
     fun startFreshInstall() {
-        state = SetupFlowState(mode = SetupMode.FRESH_INSTALL)
+        state = SetupFlowState(
+            plan = PlanType.PLUS,
+            mode = SetupMode.FRESH_INSTALL
+        )
     }
 
     fun startFreeInstall() {
         val protocol = IranInboundRecommender.recommend(PanelType.MARZBAN).first()
         val port = SecurePortAllocator.allocate(1, emptySet()).single()
         state = SetupFlowState(
+            plan = PlanType.FREE,
             mode = SetupMode.FRESH_INSTALL,
             targetPanel = PanelType.MARZBAN,
             inbounds = listOf(InboundChoice(protocol, port)),
@@ -39,7 +45,10 @@ object SetupFlowRepository {
     }
 
     fun startMigration() {
-        state = SetupFlowState(mode = SetupMode.MIGRATION)
+        state = SetupFlowState(
+            plan = PlanType.PLUS,
+            mode = SetupMode.MIGRATION
+        )
     }
 
     fun selectTarget(panel: PanelType) {

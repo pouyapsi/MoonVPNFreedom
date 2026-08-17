@@ -32,12 +32,12 @@ fun PanelSelectionScreen(navController: NavController) {
             style = MaterialTheme.typography.headlineSmall
         )
         Text(localText(
-            "قابلیت‌ها و محدودیت‌های هر پنل را پیش از نصب بررسی کنید.",
-            "Review capabilities and limitations before installation.",
+            "در این نسخه ۴ پنل اصلی فعال است: مرزبان، پاسارگارد، 3x-ui و هیدیفای. پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند.",
+            "This version enables 4 primary panels: Marzban, PasarGuard, 3x-ui and Hiddify. More panels will be added in future updates.",
             "Перед установкой проверьте возможности и ограничения.",
             "安装前请查看功能和限制。"
         ))
-        PanelCatalog.entries.forEach { entry ->
+        PanelCatalog.activeEntries.forEach { entry ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(18.dp),

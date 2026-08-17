@@ -36,15 +36,19 @@ class HiddifyInstallerAdapter(
             set -eu
             dir=/var/backups/moonvpn; mkdir -p "${'$'}dir"; stamp=${'$'}(date -u +%Y%m%dT%H%M%SZ)
             archive="${'$'}dir/hiddify-${'$'}stamp.tar.gz"; paths=""
-            [ -d /opt/hiddify-manager ] && paths="${'$'}paths opt/hiddify-manager"
-            [ -d /opt/hiddify-config ] && paths="${'$'}paths opt/hiddify-config"
+            if [ -d /opt/hiddify-manager ]; then paths="${'$'}paths opt/hiddify-manager"; fi
+            if [ -d /opt/hiddify-config ]; then paths="${'$'}paths opt/hiddify-config"; fi
             if [ -z "${'$'}paths" ]; then echo NONE; else
               tar -C / -czf "${'$'}archive" ${'$'}paths
               chmod 600 "${'$'}archive"; sha256sum "${'$'}archive" > "${'$'}archive.sha256"
               echo "${'$'}archive"
             fi
         """.trimIndent(), 300)
-        check(result.success) { result.error ?: result.stderr }
+        check(result.success) {
+            listOfNotNull(result.error, result.stderr.ifBlank { null }, result.stdout.ifBlank { null })
+                .joinToString("\n")
+                .ifBlank { "Could not create the Hiddify backup." }
+        }
         val path = result.stdout.lineSequence().map(String::trim)
             .lastOrNull { it == "NONE" || it.startsWith("/var/backups/moonvpn/hiddify-") }
         return PanelBackup(path?.takeUnless { it == "NONE" })
@@ -78,12 +82,16 @@ class HiddifyInstallerAdapter(
             export CREATE_EASYSETUP_LINK=true
             curl -fsSL https://i.hiddify.com/release -o /tmp/hiddify-release.sh
             chmod 700 /tmp/hiddify-release.sh
-            timeout 1800 bash /tmp/hiddify-release.sh >"${'$'}log" 2>&1
+            if ! timeout 2400 bash /tmp/hiddify-release.sh >"${'$'}log" 2>&1; then
+              status=${'$'}?
+              tail -n 160 "${'$'}log" >&2 || true
+              exit "${'$'}status"
+            fi
             rm -f /tmp/hiddify-release.sh
             test -d /opt/hiddify-config
             url=${'$'}(grep -Eo 'https://[^[:space:]"'"'"'<>]+' "${'$'}log" | tail -1 || true)
             [ -n "${'$'}url" ] && printf 'MOON_PANEL_URL=%s\n' "${'$'}url"
-        """.trimIndent(), 1_860)
+        """.trimIndent(), 2_460)
         val url = result.stdout.lineSequence().firstOrNull { it.startsWith("MOON_PANEL_URL=") }
             ?.substringAfter('=')
         return PanelOperationResult(

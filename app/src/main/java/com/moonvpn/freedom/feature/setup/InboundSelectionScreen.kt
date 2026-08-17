@@ -1,5 +1,6 @@
 package com.moonvpn.freedom.feature.setup
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,28 +48,52 @@ fun InboundSelectionScreen(navController: NavController) {
     var customPorts by remember { mutableStateOf(emptyMap<TunnelProtocol, String>()) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
+    fun goBack() {
+        if (!navController.popBackStack()) {
+            navController.navigate(Routes.PanelSelection) { launchSingleTop = true }
+        }
+    }
+
+    BackHandler(onBack = ::goBack)
+
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        WizardBackButton(navController::popBackStack)
+        WizardBackButton(::goBack)
         Text("Inbound settings — ${panel.displayName()}",
             style = MaterialTheme.typography.headlineSmall)
         Text("Only protocols supported by the selected panel are shown.")
 
         OutlinedButton(
             onClick = {
-                val recommended = IranInboundRecommender.recommend(panel)
-                val ports = SecurePortAllocator.allocate(recommended.size, emptySet())
-                SetupFlowRepository.selectInbounds(
-                    recommended.zip(ports).map { InboundChoice(it.first, it.second) },
-                    automatic = true
-                )
-                navController.navigate(Routes.SetupReview)
+                validationError = null
+                runCatching {
+                    val recommended = IranInboundRecommender.recommend(panel)
+                        .filter { it in supported }
+                        .distinct()
+                    check(recommended.isNotEmpty()) {
+                        "No compatible inbound is available for this panel."
+                    }
+                    val ports = SecurePortAllocator.allocate(recommended.size, emptySet())
+                    SetupFlowRepository.selectInbounds(
+                        recommended.zip(ports).map { InboundChoice(it.first, it.second) },
+                        automatic = true
+                    )
+                }.onSuccess {
+                    navController.navigate(Routes.SetupReview) { launchSingleTop = true }
+                }.onFailure { failure ->
+                    validationError = failure.message
+                        ?: "The inbound selection could not be prepared. Please try again."
+                }
             },
             modifier = Modifier.fillMaxWidth()
         ) {
             Text("Automatic stable profile for Iran")
+        }
+
+        validationError?.let {
+            Text(it, color = MaterialTheme.colorScheme.error)
         }
 
         OutlinedButton(
@@ -118,35 +143,45 @@ fun InboundSelectionScreen(navController: NavController) {
                 }
             }
 
-            validationError?.let {
-                Text(it, color = MaterialTheme.colorScheme.error)
-            }
-
             Button(
                 enabled = selected.isNotEmpty(),
                 onClick = {
-                    val explicit = selected.mapNotNull { protocol ->
-                        customPorts[protocol]?.takeIf(String::isNotBlank)?.toIntOrNull()
+                    validationError = null
+                    runCatching {
+                        val orderedSelection = supported.filter { it in selected }
+                        check(orderedSelection.isNotEmpty()) { "Select at least one inbound." }
+                        val invalidCustomPort = orderedSelection.any { protocol ->
+                            val value = customPorts[protocol].orEmpty()
+                            value.isNotBlank() && value.toIntOrNull() == null
+                        }
+                        check(!invalidCustomPort) { "Every custom port must be a number." }
+                        val explicit = orderedSelection.mapNotNull { protocol ->
+                            customPorts[protocol]?.takeIf(String::isNotBlank)?.toIntOrNull()
+                        }
+                        check(explicit.all { it in 1024..65535 } &&
+                            explicit.distinct().size == explicit.size
+                        ) { "Ports must be unique and between 1024 and 65535." }
+
+                        val generated = SecurePortAllocator.allocate(
+                            orderedSelection.count { customPorts[it].isNullOrBlank() },
+                            explicit.toSet()
+                        ).iterator()
+                        val choices = orderedSelection.map { protocol ->
+                            val port = customPorts[protocol]
+                                ?.takeIf(String::isNotBlank)
+                                ?.toIntOrNull()
+                                ?: if (generated.hasNext()) generated.next() else {
+                                    error("A secure port could not be allocated.")
+                                }
+                            InboundChoice(protocol, port)
+                        }
+                        SetupFlowRepository.selectInbounds(choices, automatic = false)
+                    }.onSuccess {
+                        navController.navigate(Routes.SetupReview) { launchSingleTop = true }
+                    }.onFailure { failure ->
+                        validationError = failure.message
+                            ?: "The inbound selection could not be saved. Please try again."
                     }
-                    if (explicit.any { it !in 1024..65535 } ||
-                        explicit.distinct().size != explicit.size
-                    ) {
-                        validationError = "Ports must be unique and between 1024 and 65535."
-                        return@Button
-                    }
-                    val generated = SecurePortAllocator.allocate(
-                        selected.count { customPorts[it].isNullOrBlank() },
-                        explicit.toSet()
-                    ).iterator()
-                    val choices = selected.map { protocol ->
-                        val port = customPorts[protocol]
-                            ?.takeIf(String::isNotBlank)
-                            ?.toIntOrNull()
-                            ?: generated.next()
-                        InboundChoice(protocol, port)
-                    }
-                    SetupFlowRepository.selectInbounds(choices, automatic = false)
-                    navController.navigate(Routes.SetupReview)
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Continue with selected inbounds") }

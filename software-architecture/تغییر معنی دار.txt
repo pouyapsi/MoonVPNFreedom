@@ -1,0 +1,2 @@
+git commit -m "Implement SSH session manager"
+$env:JAVA_HOME="F:\Program Files\Android\Android Studio\jbr"

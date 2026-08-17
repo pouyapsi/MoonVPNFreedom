@@ -27,6 +27,17 @@ class ServerSetupValidatorTest {
     }
 
     @Test
+    fun serverCanBeSavedBeforeDomainAndPanelAreChosen() {
+        val serverOnly = valid().copy(
+            domain = "",
+            sslEmail = "",
+            panelUsername = "",
+            panelPassword = ""
+        )
+        assertTrue(ServerSetupValidator.serverOnlyErrors(serverOnly).isEmpty())
+    }
+
+    @Test
     fun enabledRelayRequiresAllRelayCredentials() {
         val errors = ServerSetupValidator.errors(
             valid(relay = true).copy(relayPassword = "")

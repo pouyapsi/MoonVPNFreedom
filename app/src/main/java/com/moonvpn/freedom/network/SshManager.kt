@@ -1,8 +1,8 @@
 package com.moonvpn.freedom.network
 
 import com.jcraft.jsch.ChannelExec
-import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
+import com.moonvpn.freedom.data.ssh.SshSessionPool
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.BufferedReader
@@ -22,12 +22,13 @@ object SshManager {
         var channel: ChannelExec? = null
 
         try {
-            val jsch = JSch()
-            session = jsch.getSession(username, host, port)
-            session.setPassword(password)
-            session.setConfig("StrictHostKeyChecking", "no")
-            session.timeout = 15000
-            session.connect()
+            session = SshSessionPool.getOrConnect(
+                username = username,
+                password = password,
+                host = host,
+                port = port,
+                timeoutMillis = 45_000
+            )
 
             channel = session.openChannel("exec") as ChannelExec
             channel.setCommand(command)
@@ -43,12 +44,11 @@ object SshManager {
             }
 
             channel.disconnect()
-            session.disconnect()
             true
         } catch (e: Exception) {
+            SshSessionPool.invalidate(session)
             onLogReceived("SSH Error: ${e.localizedMessage}")
             channel?.disconnect()
-            session?.disconnect()
             false
         }
     }

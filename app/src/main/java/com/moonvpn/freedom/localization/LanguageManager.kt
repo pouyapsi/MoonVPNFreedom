@@ -12,6 +12,7 @@ object LanguageManager {
     fun selectedLanguage(context: Context): String? =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
             .getString(LANGUAGE_KEY, null)
+            ?.takeIf { it in supportedLanguages }
 
     fun select(context: Context, language: String) {
         require(language in supportedLanguages)
@@ -41,8 +42,6 @@ fun localText(
 ): String =
     when (Locale.getDefault().language) {
         "fa" -> fa
-        "ru" -> ru
-        "zh" -> zh
         else -> en
     }
-val supportedLanguages = setOf("fa", "en", "ru", "zh")
+val supportedLanguages = setOf("fa", "en")

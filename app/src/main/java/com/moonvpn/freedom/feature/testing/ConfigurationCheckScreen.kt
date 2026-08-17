@@ -65,7 +65,10 @@ fun ConfigurationCheckScreen(navController: NavController) {
                 modifier = Modifier.fillMaxWidth()) {
                 Text(localText("انتخاب از فهرست", "Choose from list", "Выбрать из списка", "从列表选择"))
             }
-            Button(onClick = { navController.navigate(Routes.ServerSetup) },
+            Button(onClick = {
+                ServerRepository.beginNewServer()
+                navController.navigate(Routes.ServerSetup)
+            },
                 modifier = Modifier.fillMaxWidth()) {
                 Text(localText("واردکردن اطلاعات سرور", "Enter server information", "Ввести данные сервера", "输入服务器信息"))
             }

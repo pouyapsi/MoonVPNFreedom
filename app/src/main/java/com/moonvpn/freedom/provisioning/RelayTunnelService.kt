@@ -177,12 +177,27 @@ class RelayTunnelService(
 
         val forwardResult = executor.executeDetailedAsRoot(
             relay,
-            forwardingCommand(ports.tcp, ports.udp, selectedPort),
+            forwardingCommand(ports.tcp, ports.udp, selectedPort, domain),
             timeoutSeconds = 180
         )
         if (!forwardResult.success) {
             return RelayTunnelResult(false, selectedPort,
                 forwardResult.error ?: forwardResult.stderr)
+        }
+
+        val mainHealthResult = executor.executeDetailedAsRoot(
+            main,
+            mainHealthMonitorCommand(),
+            timeoutSeconds = 90
+        )
+        if (!mainHealthResult.success) {
+            return RelayTunnelResult(
+                false,
+                selectedPort,
+                "The Relay tunnel is working, but its main-server self-healing monitor " +
+                    "could not be installed: " +
+                    (mainHealthResult.error ?: mainHealthResult.stderr)
+            )
         }
 
         val test = executor.executeDetailedAsRoot(
@@ -582,7 +597,8 @@ $ufwRules
     private fun forwardingCommand(
         tcpPorts: Set<Int>,
         udpPorts: Set<Int>,
-        tunnelPort: Int
+        tunnelPort: Int,
+        domain: String
     ): String {
         val tcp = tcpPorts.joinToString(",")
         val udp = udpPorts.joinToString(",")
@@ -599,6 +615,12 @@ $ufwRules
             tcpPorts.forEach { add("ufw allow $it/tcp comment 'MoonVPN Relay forward'") }
             udpPorts.forEach { add("ufw allow $it/udp comment 'MoonVPN Relay forward'") }
         }.joinToString("\n").prependIndent("              ")
+        val tcpHealthCheck = if (tcp.isBlank()) "true" else
+            "iptables -t nat -C MOONVPN_RELAY_NAT -p tcp -m multiport --dports $tcp " +
+                "-j DNAT --to-destination $MAIN_TUNNEL_IP"
+        val udpHealthCheck = if (udp.isBlank()) "true" else
+            "iptables -t nat -C MOONVPN_RELAY_NAT -p udp -m multiport --dports $udp " +
+                "-j DNAT --to-destination $MAIN_TUNNEL_IP"
         return """
             set -eu
             sysctl -w net.ipv4.ip_forward=1 >/dev/null
@@ -640,12 +662,161 @@ $firewallRules
             systemctl daemon-reload
             systemctl enable moonvpn-relay-forward.service
             systemctl restart moonvpn-relay-forward.service
+            cat > /usr/local/sbin/moonvpn-relay-health <<'MOONVPN_RELAY_HEALTH'
+            #!/bin/sh
+            set -u
+            exec 9>/run/moonvpn-relay-health.lock
+            flock -n 9 || exit 0
+
+            handshake_is_fresh() {
+              ip link show moonrelay >/dev/null 2>&1 || return 1
+              now=${'$'}(date +%s)
+              wg show moonrelay latest-handshakes 2>/dev/null | awk -v now="${'$'}now" \
+                '{ if (${'$'}2 > 0 && now - ${'$'}2 < 180) ok=1 } END { exit !ok }'
+            }
+
+            forwarding_is_complete() {
+              [ "${'$'}(sysctl -n net.ipv4.ip_forward 2>/dev/null)" = "1" ] || return 1
+              iptables -t nat -C PREROUTING -j MOONVPN_RELAY_NAT \
+                >/dev/null 2>&1 || return 1
+              iptables -C FORWARD -j MOONVPN_RELAY_FWD \
+                >/dev/null 2>&1 || return 1
+              $tcpHealthCheck >/dev/null 2>&1 || return 1
+              $udpHealthCheck >/dev/null 2>&1 || return 1
+              iptables -t nat -C POSTROUTING -o moonrelay -d $MAIN_TUNNEL_IP \
+                -j MASQUERADE >/dev/null 2>&1 || return 1
+            }
+
+            if ! handshake_is_fresh; then
+              logger -t moonvpn-relay-health \
+                'WireGuard handshake became stale; starting controlled recovery.'
+              systemctl restart wg-quick@moonrelay.service || true
+              recovered=0
+              for attempt in 1 2 3 4 5 6; do
+                ping -c 1 -W 1 $MAIN_TUNNEL_IP >/dev/null 2>&1 || true
+                if handshake_is_fresh; then recovered=1; break; fi
+                sleep 5
+              done
+              if [ "${'$'}recovered" -ne 1 ]; then
+                logger -p daemon.err -t moonvpn-relay-health \
+                  'WireGuard recovery failed; the next timer run will retry.'
+                exit 1
+              fi
+              systemctl restart moonvpn-relay-forward.service || exit 1
+              logger -t moonvpn-relay-health 'WireGuard handshake recovered.'
+            fi
+
+            if ! forwarding_is_complete; then
+              logger -t moonvpn-relay-health \
+                'Relay forwarding rules are incomplete; rebuilding managed rules.'
+              systemctl restart moonvpn-relay-forward.service || exit 1
+              forwarding_is_complete || exit 1
+            fi
+
+            if ! curl -kfsS --max-time 15 --resolve $domain:443:$MAIN_TUNNEL_IP \
+              https://$domain/ >/dev/null; then
+              logger -p daemon.warning -t moonvpn-relay-health \
+                'Tunnel handshake is fresh, but the main HTTPS endpoint did not answer.'
+              exit 1
+            fi
+            MOONVPN_RELAY_HEALTH
+            chmod 700 /usr/local/sbin/moonvpn-relay-health
+            cat > /etc/systemd/system/moonvpn-relay-health.service <<'MOONVPN_HEALTH_UNIT'
+            [Unit]
+            Description=MoonVPN Relay tunnel health and self-healing check
+            After=network-online.target wg-quick@moonrelay.service moonvpn-relay-forward.service
+            Wants=network-online.target wg-quick@moonrelay.service
+
+            [Service]
+            Type=oneshot
+            ExecStart=/usr/local/sbin/moonvpn-relay-health
+            TimeoutStartSec=55
+            MOONVPN_HEALTH_UNIT
+            cat > /etc/systemd/system/moonvpn-relay-health.timer <<'MOONVPN_HEALTH_TIMER'
+            [Unit]
+            Description=Run the MoonVPN Relay health check every minute
+
+            [Timer]
+            OnBootSec=90s
+            OnUnitActiveSec=60s
+            AccuracySec=10s
+            Persistent=true
+            Unit=moonvpn-relay-health.service
+
+            [Install]
+            WantedBy=timers.target
+            MOONVPN_HEALTH_TIMER
+            systemctl daemon-reload
+            systemctl enable --now moonvpn-relay-health.timer
+            systemctl start moonvpn-relay-health.service
             if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
               ufw allow $tunnelPort/udp comment 'MoonVPN Relay tunnel'
 $ufwRules
             fi
         """.trimIndent()
     }
+
+    private fun mainHealthMonitorCommand(): String = """
+        set -eu
+        cat > /usr/local/sbin/moonvpn-relay-health <<'MOONVPN_MAIN_HEALTH'
+        #!/bin/sh
+        set -u
+        exec 9>/run/moonvpn-relay-health.lock
+        flock -n 9 || exit 0
+
+        handshake_is_fresh() {
+          ip link show moonrelay >/dev/null 2>&1 || return 1
+          now=${'$'}(date +%s)
+          wg show moonrelay latest-handshakes 2>/dev/null | awk -v now="${'$'}now" \
+            '{ if (${'$'}2 > 0 && now - ${'$'}2 < 180) ok=1 } END { exit !ok }'
+        }
+
+        handshake_is_fresh && exit 0
+        logger -t moonvpn-relay-health \
+          'WireGuard handshake became stale on Main; starting controlled recovery.'
+        systemctl restart wg-quick@moonrelay.service || true
+        for attempt in 1 2 3 4 5 6; do
+          ping -c 1 -W 1 $RELAY_TUNNEL_IP >/dev/null 2>&1 || true
+          if handshake_is_fresh; then
+            logger -t moonvpn-relay-health 'Main WireGuard handshake recovered.'
+            exit 0
+          fi
+          sleep 5
+        done
+        logger -p daemon.err -t moonvpn-relay-health \
+          'Main WireGuard recovery failed; the next timer run will retry.'
+        exit 1
+        MOONVPN_MAIN_HEALTH
+        chmod 700 /usr/local/sbin/moonvpn-relay-health
+        cat > /etc/systemd/system/moonvpn-relay-health.service <<'MOONVPN_MAIN_HEALTH_UNIT'
+        [Unit]
+        Description=MoonVPN main-side Relay tunnel health and self-healing check
+        After=network-online.target wg-quick@moonrelay.service
+        Wants=network-online.target wg-quick@moonrelay.service
+
+        [Service]
+        Type=oneshot
+        ExecStart=/usr/local/sbin/moonvpn-relay-health
+        TimeoutStartSec=55
+        MOONVPN_MAIN_HEALTH_UNIT
+        cat > /etc/systemd/system/moonvpn-relay-health.timer <<'MOONVPN_MAIN_HEALTH_TIMER'
+        [Unit]
+        Description=Run the MoonVPN main-side Relay health check every minute
+
+        [Timer]
+        OnBootSec=90s
+        OnUnitActiveSec=60s
+        AccuracySec=10s
+        Persistent=true
+        Unit=moonvpn-relay-health.service
+
+        [Install]
+        WantedBy=timers.target
+        MOONVPN_MAIN_HEALTH_TIMER
+        systemctl daemon-reload
+        systemctl enable --now moonvpn-relay-health.timer
+        systemctl start moonvpn-relay-health.service
+    """.trimIndent()
 
     private fun classifyPorts(specs: List<String>): RelayPorts {
         val tcp = linkedSetOf(80, 443)

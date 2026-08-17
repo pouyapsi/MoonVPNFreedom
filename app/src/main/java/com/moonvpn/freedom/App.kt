@@ -1,6 +1,7 @@
 package com.moonvpn.freedom
 
 import android.app.Application
+import com.moonvpn.freedom.data.auth.AuthSessionRepository
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.installer.InstallationCheckpointRepository
@@ -17,6 +18,7 @@ class App : Application() {
     private fun initializeApp() {
 
         LicenseRepository.initialize(this)
+        AuthSessionRepository.initialize(this)
         ServerRepository.initialize(this)
         InstallationCheckpointRepository.initialize(this)
 

@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.installer
 
 import com.moonvpn.freedom.data.license.PlanType
+import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.model.ServerInfo
 import com.moonvpn.freedom.data.network.ConnectionPath
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
@@ -10,6 +11,7 @@ import com.moonvpn.freedom.delivery.DeliveryRequest
 import com.moonvpn.freedom.delivery.HealthCheck
 import com.moonvpn.freedom.delivery.SubscriptionTestResult
 import com.moonvpn.freedom.feature.setup.SetupFlowRepository
+import com.moonvpn.freedom.provisioning.MarzbanPostInstallPlanFactory
 
 enum class InstallationTransactionStage {
     BACKUP,
@@ -54,7 +56,8 @@ class PanelInstallationCoordinator {
                     )
                 )
             )
-        val server = savedServer.toConnectionInfo()
+        val effectiveSavedServer = savedServer.withPanelSafeCredentials(panel)
+        val server = effectiveSavedServer.toConnectionInfo()
         val events = mutableListOf<InstallationTransactionEvent>()
 
         fun emit(event: InstallationTransactionEvent) {
@@ -67,9 +70,23 @@ class PanelInstallationCoordinator {
         if (!resume) InstallationCheckpointRepository.clear()
 
         val selectedInbounds = previous?.inbounds ?: SetupFlowRepository.current().inbounds
+        val requestedPlan = SetupFlowRepository.current().plan
+            ?: if (LicenseRepository.isPlus()) PlanType.PLUS else PlanType.FREE
+        if (requestedPlan == PlanType.PLUS && !LicenseRepository.isPlus()) {
+            return InstallationTransactionResult(
+                success = false,
+                events = listOf(
+                    InstallationTransactionEvent(
+                        InstallationTransactionStage.FAILED,
+                        "This installation was prepared for Plus, but the Plus account is not active.",
+                        false
+                    )
+                )
+            )
+        }
         var activePhase = previous?.phase ?: InstallationResumePhase.BACKUP
         var backup = PanelBackup(previous?.backupPath)
-        var panelUrl = previous?.panelUrl ?: panel.publicUrl(savedServer.domain)
+        var panelUrl = previous?.panelUrl ?: panel.publicUrl(effectiveSavedServer.domain)
         var installationEvidence: PanelDeliveryEvidence? = null
 
         fun saveCheckpoint() {
@@ -157,6 +174,7 @@ class PanelInstallationCoordinator {
                 "Verifying panel, services and generated subscription…"
             ))
             val verification = adapter.verify(server)
+            panelUrl = verification.panelUrl ?: panelUrl
             emit(InstallationTransactionEvent(
                 InstallationTransactionStage.VERIFY,
                 verification.message.withDetails(verification.details),
@@ -168,10 +186,11 @@ class PanelInstallationCoordinator {
             evidence?.let {
                 saveDeliveryReport(
                     panel = panel,
-                    savedServer = savedServer,
+                    savedServer = effectiveSavedServer,
                     panelUrl = panelUrl,
                     verification = verification,
-                    evidence = it
+                    evidence = it,
+                    plan = requestedPlan
                 )
             }
 
@@ -202,7 +221,8 @@ class PanelInstallationCoordinator {
         savedServer: ServerInfo,
         panelUrl: String?,
         verification: PanelOperationResult,
-        evidence: PanelDeliveryEvidence
+        evidence: PanelDeliveryEvidence,
+        plan: PlanType
     ) {
         if (panelUrl == null) return
         val subscriptionPassed = evidence.subscriptionFetched && evidence.endpointReachable
@@ -221,7 +241,7 @@ class PanelInstallationCoordinator {
         DeliveryRepository.save(
             DeliveryGate.createReport(
                 DeliveryRequest(
-                    plan = PlanType.PLUS,
+                    plan = plan,
                     panel = panel,
                     panelUrl = panelUrl,
                     panelUsername = savedServer.panelUsername,
@@ -235,7 +255,8 @@ class PanelInstallationCoordinator {
                         endpointReachable = evidence.endpointReachable,
                         deleted = evidence.testUserDeleted,
                         message = "The temporary subscription passed and was deleted."
-                    )
+                    ),
+                    freeValidityDays = if (plan == PlanType.FREE) 7 else null
                 )
             )
         )
@@ -249,9 +270,17 @@ private fun ServerInfo.toConnectionInfo() = ServerConnectionInfo(
     password = sshPassword,
     domain = domain,
     email = sslEmail,
-    panelUsername = panelUsername,
-    panelPassword = panelPassword
-)
+      panelUsername = panelUsername,
+      panelPassword = panelPassword,
+      marzbanTelegramChatId = marzbanTelegramChatId,
+      marzbanTelegramBotToken = marzbanTelegramBotToken
+  )
+
+private fun ServerInfo.withPanelSafeCredentials(panel: PanelType): ServerInfo {
+    if (panel != PanelType.MARZBAN || panelUsername.isBlank()) return this
+    val safeUsername = MarzbanPostInstallPlanFactory.normalizeAdminUsername(panelUsername)
+    return if (safeUsername == panelUsername) this else copy(panelUsername = safeUsername)
+}
 
 private fun InstallationResumePhase.toTransactionStage() = when (this) {
     InstallationResumePhase.BACKUP -> InstallationTransactionStage.BACKUP
@@ -275,7 +304,7 @@ internal fun PanelType.publicUrl(domain: String): String? {
     if (host.isBlank()) return null
     val base = if (host.startsWith("https://")) host else "https://$host"
     return when (this) {
-        PanelType.MARZBAN -> "$base/moon/"
+        PanelType.MARZBAN -> "$base/dashboard/"
         PanelType.PASARGUARD -> "$base/pasarguard/"
         PanelType.MARZNESHIN -> "$base/dashboard/"
         else -> base

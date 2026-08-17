@@ -60,10 +60,10 @@ fun PlusPaymentRoute(
 
         Text(
             text = localText(
-                "مبلغ: ${state.amountTon} TON",
-                "Amount: ${state.amountTon} TON",
-                "Сумма: ${state.amountTon} TON",
-                "金额：${state.amountTon} TON"
+                "مبلغ: ${state.amountTon} GRAM (Toncoin)",
+                "Amount: ${state.amountTon} GRAM (Toncoin)",
+                "Сумма: ${state.amountTon} GRAM (Toncoin)",
+                "金额：${state.amountTon} GRAM（Toncoin）"
             ),
             modifier = Modifier.padding(top = 12.dp)
         )
@@ -81,10 +81,10 @@ fun PlusPaymentRoute(
                     Toast.makeText(
                         context,
                         localText(
-                            "کیف پول TON یا مرورگر قابل‌استفاده پیدا نشد.",
-                            "No TON wallet or usable browser was found.",
-                            "Не найден TON-кошелёк или доступный браузер.",
-                            "未找到 TON 钱包或可用的浏览器。"
+                            "کیف پول GRAM (Toncoin) یا مرورگر قابل‌استفاده پیدا نشد.",
+                            "No GRAM (Toncoin) wallet or usable browser was found.",
+                            "Не найден кошелёк GRAM (Toncoin) или доступный браузер.",
+                            "未找到 GRAM（Toncoin）钱包或可用的浏览器。"
                         ),
                         Toast.LENGTH_LONG
                     ).show()
@@ -97,10 +97,10 @@ fun PlusPaymentRoute(
         ) {
             Text(
                 localText(
-                    "پرداخت با کیف پول TON",
-                    "Pay with TON wallet",
-                    "Оплатить через TON-кошелёк",
-                    "使用 TON 钱包支付"
+                    "پرداخت با کیف پول GRAM (Toncoin)",
+                    "Pay with GRAM (Toncoin) wallet",
+                    "Оплатить через кошелёк GRAM (Toncoin)",
+                    "使用 GRAM（Toncoin）钱包支付"
                 )
             )
         }
@@ -116,7 +116,7 @@ fun PlusPaymentRoute(
         )
         OutlinedButton(
             onClick = {
-                copyPlusPaymentValue(context, "TON wallet", state.walletAddress)
+                copyPlusPaymentValue(context, "GRAM (Toncoin) wallet", state.walletAddress)
                 Toast.makeText(context, localText("آدرس کیف پول کپی شد.", "Wallet address copied.", "Адрес кошелька скопирован.", "钱包地址已复制。"), Toast.LENGTH_SHORT).show()
             },
             enabled = state.walletAddress.isNotBlank(),
@@ -136,7 +136,7 @@ fun PlusPaymentRoute(
         )
         OutlinedButton(
             onClick = {
-                copyPlusPaymentValue(context, "TON payment tag", state.memoTag)
+                copyPlusPaymentValue(context, "GRAM (Toncoin) payment tag", state.memoTag)
                 Toast.makeText(context, localText("تگ پرداخت کپی شد.", "Payment tag copied.", "Комментарий платежа скопирован.", "付款备注已复制。"), Toast.LENGTH_SHORT).show()
             },
             enabled = state.memoTag.isNotBlank(),

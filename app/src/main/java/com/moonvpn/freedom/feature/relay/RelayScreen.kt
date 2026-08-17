@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.data.model.ServerInfo
@@ -47,6 +49,7 @@ fun RelayScreen(navController: NavController) {
     var relayIp by remember { mutableStateOf(main?.relayIp.orEmpty()) }
     var relayUsername by remember { mutableStateOf(main?.relayUsername?.ifBlank { "ubuntu" } ?: "ubuntu") }
     var relayPassword by remember { mutableStateOf(main?.relayPassword.orEmpty()) }
+    var relayPasswordVisible by remember { mutableStateOf(false) }
     var relayPort by remember { mutableStateOf((main?.relayPort ?: 22).toString()) }
     var step by remember(main?.hasRelay) {
         mutableStateOf(
@@ -103,7 +106,13 @@ fun RelayScreen(navController: NavController) {
             modifier = Modifier.fillMaxWidth())
         OutlinedTextField(relayPassword, { relayPassword = it },
             label = { Text("Relay SSH password") }, singleLine = true,
-            visualTransformation = PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
+            visualTransformation = if (relayPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
+            trailingIcon = {
+                TextButton(onClick = { relayPasswordVisible = !relayPasswordVisible }) {
+                    Text(if (relayPasswordVisible) localText("مخفی", "Hide", "Hide", "Hide") else localText("نمایش", "Show", "Show", "Show"))
+                }
+            },
+            modifier = Modifier.fillMaxWidth())
         OutlinedTextField(relayPort, { relayPort = it.filter(Char::isDigit) },
             label = { Text("Relay SSH port") }, singleLine = true,
             modifier = Modifier.fillMaxWidth())

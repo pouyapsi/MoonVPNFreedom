@@ -18,6 +18,7 @@ class NavigationRoutesTest {
             Routes.RelayChoice,
             Routes.ConnectionCheck,
             Routes.PlusBenefits,
+            Routes.AccountLogin,
             Routes.PlusPayment,
             Routes.SetupMode,
             Routes.PanelSelection,
@@ -26,7 +27,15 @@ class NavigationRoutesTest {
             Routes.BackupUpload,
             Routes.SetupReview,
             Routes.InstallationPreflight,
-            Routes.DeliveryReport
+            Routes.DeliveryReport,
+            Routes.InfrastructureStore,
+            Routes.ServerCleanup,
+            Routes.SavedServers,
+            Routes.ServerSettings,
+            Routes.ConfigurationCheck,
+            Routes.SwapManagement,
+            Routes.ServerTerminal,
+            Routes.PlusDashboard
         )
 
         assertFalse(routes.any(String::isBlank))

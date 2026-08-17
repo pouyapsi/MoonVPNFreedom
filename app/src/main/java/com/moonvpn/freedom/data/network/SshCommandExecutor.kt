@@ -2,8 +2,8 @@ package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.jcraft.jsch.ChannelExec
-import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
+import com.moonvpn.freedom.data.ssh.SshSessionPool
 import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
@@ -50,13 +50,13 @@ class SshCommandExecutor {
         val stderr = ByteArrayOutputStream()
 
         try {
-            session = JSch().getSession(server.username, server.host.trim(), server.port).apply {
-                setPassword(server.password)
-                setConfig("StrictHostKeyChecking", "no")
-                serverAliveInterval = 5_000
-                serverAliveCountMax = 3
-            }
-            session.connect(CONNECTION_TIMEOUT_MILLIS)
+            session = SshSessionPool.getOrConnect(
+                username = server.username,
+                password = server.password,
+                host = server.host,
+                port = server.port,
+                timeoutMillis = CONNECTION_TIMEOUT_MILLIS
+            )
 
             channel = (session.openChannel("exec") as ChannelExec).apply {
                 setCommand(command)
@@ -92,6 +92,7 @@ class SshCommandExecutor {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
+            SshSessionPool.invalidate(session)
             SshCommandResult(
                 success = false,
                 exitCode = null,
@@ -101,7 +102,6 @@ class SshCommandExecutor {
             )
         } finally {
             runCatching { channel?.disconnect() }
-            runCatching { session?.disconnect() }
         }
     }
 
@@ -138,6 +138,9 @@ class SshCommandExecutor {
             raw.contains("socket is not established", ignoreCase = true) ||
                 raw.contains("timeout", ignoreCase = true) ->
                 "The SSH port did not answer in time. Check the server address, port, firewall and mobile network."
+            raw.contains("EC AlgorithmParameters", ignoreCase = true) ||
+                raw.contains("NoSuchAlgorithmException", ignoreCase = true) ->
+                "The server offered an SSH algorithm that this Android runtime could not use. Retry with RSA-compatible SSH, or update the server SSH host keys."
             raw.contains("Connection refused", ignoreCase = true) ->
                 "The server refused the SSH connection. Confirm that SSH is running on this port."
             raw.isNotBlank() -> raw
@@ -146,7 +149,7 @@ class SshCommandExecutor {
     }
 
     private companion object {
-        const val CONNECTION_TIMEOUT_MILLIS = 25_000
+        const val CONNECTION_TIMEOUT_MILLIS = 45_000
         const val POLL_INTERVAL_MILLIS = 50L
     }
 }

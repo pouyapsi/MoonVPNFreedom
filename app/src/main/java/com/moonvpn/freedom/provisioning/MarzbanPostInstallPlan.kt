@@ -30,6 +30,27 @@ object MarzbanPostInstallPlanFactory {
         Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,63}$")
     private val usernamePattern = Regex("^[A-Za-z0-9_]{6,32}$")
 
+    fun validAdminUsername(value: String): Boolean =
+        usernamePattern.matches(value.trim())
+
+    fun normalizeAdminUsername(raw: String): String {
+        val normalized = raw.trim()
+            .lowercase()
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .trim('_')
+            .ifBlank { "admin" }
+            .let { value ->
+                if (value.firstOrNull()?.isLetter() == true) value else "admin_$value"
+            }
+            .take(32)
+            .trimEnd('_')
+            .ifBlank { "admin" }
+        return when {
+            normalized.length >= 6 -> normalized
+            else -> ("${normalized}_admin").take(32).padEnd(6, '0')
+        }
+    }
+
     fun create(
         rawDomain: String,
         email: String,
@@ -65,22 +86,85 @@ object MarzbanPostInstallPlanFactory {
                 set -eu
                 domain=${decode(domain64)}
                 acme_email=${decode(email64)}
-                apt-get update
-                DEBIAN_FRONTEND=noninteractive apt-get install -y curl socat
+                missing_packages=""
+                command -v curl >/dev/null 2>&1 || missing_packages="${'$'}missing_packages curl"
+                command -v socat >/dev/null 2>&1 || missing_packages="${'$'}missing_packages socat"
+                command -v openssl >/dev/null 2>&1 || missing_packages="${'$'}missing_packages openssl"
+                command -v nginx >/dev/null 2>&1 || missing_packages="${'$'}missing_packages nginx"
+                if [ -n "${'$'}missing_packages" ]; then
+                  apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+                  DEBIAN_FRONTEND=noninteractive apt-get \
+                    -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+                    install -y ${'$'}missing_packages
+                fi
                 if [ ! -x /root/.acme.sh/acme.sh ]; then
                   curl -fsSL https://get.acme.sh | sh -s email="${'$'}acme_email"
                 fi
+                install -d -m 755 /var/www/moonvpn-acme
+                install -d -m 755 /etc/nginx/sites-available /etc/nginx/sites-enabled
+                {
+                  printf '%s\n' 'server {'
+                  printf '%s\n' '    listen 80;'
+                  printf '    server_name %s;\n' "${'$'}domain"
+                  printf '%s\n' '    location ^~ /.well-known/acme-challenge/ {'
+                  printf '%s\n' '        root /var/www/moonvpn-acme;'
+                  printf '%s\n' '    }'
+                  printf '%s\n' '    location / { return 503; }'
+                  printf '%s\n' '}'
+                } > /etc/nginx/sites-available/moonvpn-marzban.conf
+                ln -sfn /etc/nginx/sites-available/moonvpn-marzban.conf \
+                  /etc/nginx/sites-enabled/moonvpn-marzban.conf
+                rm -f /etc/nginx/sites-enabled/default
+                nginx -t
+                systemctl enable --now nginx
+                systemctl reload nginx 2>/dev/null || systemctl restart nginx
+                for attempt in ${'$'}(seq 1 20); do
+                  ss -lnt | awk '{print ${'$'}4}' | grep -Eq '(^|:|\\])80${'$'}' && break
+                  [ "${'$'}attempt" -lt 20 ] || {
+                    echo 'Nginx HTTP listener did not become ready for ACME.' >&2
+                    systemctl --no-pager status nginx >&2 || true
+                    exit 44
+                  }
+                  systemctl restart nginx
+                  sleep 1
+                done
                 install -d -m 700 /var/lib/marzban/certs
-                /root/.acme.sh/acme.sh --issue --standalone -d "${'$'}domain"
-                /root/.acme.sh/acme.sh --install-cert -d "${'$'}domain" \
-                  --fullchain-file "/var/lib/marzban/certs/${'$'}domain.cer" \
-                  --key-file "/var/lib/marzban/certs/${'$'}domain.cer.key" \
-                  --reloadcmd "marzban restart"
-                chmod 600 "/var/lib/marzban/certs/${'$'}domain.cer.key"
-                sed -i '/^UVICORN_SSL_CERTFILE=/d;/^UVICORN_SSL_KEYFILE=/d' /opt/marzban/.env
-                printf 'UVICORN_SSL_CERTFILE=/var/lib/marzban/certs/%s.cer\n' "${'$'}domain" >> /opt/marzban/.env
-                printf 'UVICORN_SSL_KEYFILE=/var/lib/marzban/certs/%s.cer.key\n' "${'$'}domain" >> /opt/marzban/.env
-                marzban restart
+                cert_file="/var/lib/marzban/certs/${'$'}domain.cer"
+                key_file="/var/lib/marzban/certs/${'$'}domain.cer.key"
+                acme_fullchain="/root/.acme.sh/${'$'}{domain}_ecc/fullchain.cer"
+                acme_key="/root/.acme.sh/${'$'}{domain}_ecc/${'$'}domain.key"
+                if [ ! -s "${'$'}cert_file" ] || [ ! -s "${'$'}key_file" ] || \
+                   ! openssl x509 -checkend 604800 -noout -in "${'$'}cert_file" >/dev/null 2>&1; then
+                  if [ ! -s "${'$'}acme_fullchain" ] || [ ! -s "${'$'}acme_key" ] || \
+                     ! openssl x509 -checkend 604800 -noout -in "${'$'}acme_fullchain" >/dev/null 2>&1; then
+                    # acme.sh returns a non-zero "not changed" status when a previous
+                    # mobile SSH session already issued the certificate. Accept that
+                    # status only when a valid ACME certificate really exists.
+                    set +e
+                    /root/.acme.sh/acme.sh --issue --server letsencrypt --keylength ec-256 \
+                      --webroot /var/www/moonvpn-acme -d "${'$'}domain"
+                    issue_status=${'$'}?
+                    set -e
+                    if [ "${'$'}issue_status" -ne 0 ] && { \
+                       [ ! -s "${'$'}acme_fullchain" ] || [ ! -s "${'$'}acme_key" ]; }; then
+                      echo 'ACME certificate issuance failed and no reusable certificate exists.' >&2
+                      exit "${'$'}issue_status"
+                    fi
+                  fi
+                  test -s "${'$'}acme_fullchain" || { echo 'ACME full chain is missing.' >&2; exit 45; }
+                  test -s "${'$'}acme_key" || { echo 'ACME private key is missing.' >&2; exit 46; }
+                  /root/.acme.sh/acme.sh --install-cert --ecc -d "${'$'}domain" \
+                    --fullchain-file "${'$'}cert_file" \
+                    --key-file "${'$'}key_file" \
+                    --reloadcmd "systemctl reload nginx 2>/dev/null || systemctl restart nginx"
+                fi
+                test -s "${'$'}cert_file" || { echo 'Installed Marzban certificate is missing.' >&2; exit 47; }
+                test -s "${'$'}key_file" || { echo 'Installed Marzban private key is missing.' >&2; exit 48; }
+                openssl x509 -checkend 604800 -noout -in "${'$'}cert_file" >/dev/null 2>&1 || {
+                  echo 'Installed Marzban certificate is expired or expires within seven days.' >&2
+                  exit 49
+                }
+                chmod 600 "${'$'}key_file"
             """.trimIndent(),
             importAdminCommand = """
                 set -eu
@@ -101,7 +185,8 @@ object MarzbanPostInstallPlanFactory {
                 test -s "/var/lib/marzban/certs/${'$'}domain.cer"
                 test -s "/var/lib/marzban/certs/${'$'}domain.cer.key"
                 marzban status
-                curl -fsS --max-time 15 "https://${'$'}domain:8000/api/system" >/dev/null
+                curl -fsS --max-time 15 --resolve "${'$'}domain:443:127.0.0.1" \
+                  "https://${'$'}domain/dashboard/" >/dev/null
             """.trimIndent()
         )
     }
@@ -109,6 +194,7 @@ object MarzbanPostInstallPlanFactory {
     fun generateCredentials(random: SecureRandom = SecureRandom()): PanelAdminCredentials {
         val bytes = ByteArray(18).also(random::nextBytes)
         val suffix = Base64Compat.encode(bytes, urlSafe = true, padding = false)
+            .replace(Regex("[^A-Za-z0-9_]"), "_")
         return PanelAdminCredentials(
             username = "moon_${suffix.take(10)}",
             password = suffix + "_Aa9!"

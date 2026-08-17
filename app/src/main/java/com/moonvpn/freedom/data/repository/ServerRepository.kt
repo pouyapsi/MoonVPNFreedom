@@ -12,7 +12,7 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
 import org.json.JSONArray
-import java.util.UUID
+import java.net.URI
 
 /**
  * In-memory compatibility store used by the current Compose wizard.
@@ -22,6 +22,7 @@ object ServerRepository {
     private var server: ServerInfo? = null
     private var savedServers: List<ServerInfo> = emptyList()
     private var context: Context? = null
+    private var blankNextSetup = false
 
     fun initialize(value: Context) {
         context = value.applicationContext
@@ -34,12 +35,31 @@ object ServerRepository {
         persist(value)
     }
 
+    /** Starts an independent add-server flow without touching the saved list. */
+    fun beginNewServer() {
+        server = null
+        blankNextSetup = true
+        preferences()?.edit()?.remove(IV)?.remove(PAYLOAD)?.apply()
+    }
+
     fun getServer(): ServerInfo? = server
+
+    fun consumeSetupInitial(): ServerInfo? {
+        if (blankNextSetup) {
+            blankNextSetup = false
+            return null
+        }
+        return server
+    }
 
     fun listServers(): List<ServerInfo> = savedServers
 
     fun selectServer(id: String): ServerInfo? = savedServers.firstOrNull { it.id == id }
-        ?.also { server = it; persist(it) }
+        ?.also {
+            blankNextSetup = false
+            server = it
+            persist(it)
+        }
 
     fun saveCurrentToList(
         panelName: String,
@@ -48,17 +68,15 @@ object ServerRepository {
         displayName: String = ""
     ): ServerInfo {
         val current = checkNotNull(server) { "No server is available to save." }
-        val stableId = current.id.ifBlank {
-            savedServers.firstOrNull { it.ip == current.ip }?.id ?: UUID.randomUUID().toString()
-        }
-        val saved = current.copy(
-            id = stableId,
+        val candidate = current.copy(
             name = displayName.trim().ifBlank { current.name.ifBlank { current.domain.ifBlank { current.ip } } },
             panelName = panelName,
             panelUrl = panelUrl,
             installedInbounds = installedInbounds.distinct()
         )
-        savedServers = savedServers.filterNot { it.id == stableId || it.ip == saved.ip } + saved
+        val update = upsertSavedServer(savedServers, candidate)
+        val saved = update.saved
+        savedServers = update.servers
         server = saved
         persist(saved)
         persistServerList()
@@ -72,6 +90,48 @@ object ServerRepository {
             server = null
             preferences()?.edit()?.remove(IV)?.remove(PAYLOAD)?.apply()
         }
+    }
+
+    fun updateSavedServer(
+        id: String,
+        displayName: String,
+        domain: String,
+        installedInbounds: List<String>
+    ): ServerInfo {
+        val existing = checkNotNull(savedServers.firstOrNull { it.id == id }) {
+            "Saved server was not found."
+        }
+        val normalizedDomain = domain.trim().lowercase()
+        val oldHost = existing.domain.trim().lowercase()
+        val updatedPanelUrl = when {
+            existing.panelUrl.isBlank() || normalizedDomain.isBlank() -> existing.panelUrl
+            oldHost.isNotBlank() -> existing.panelUrl.replaceFirst(oldHost, normalizedDomain, ignoreCase = true)
+            else -> runCatching {
+                val old = URI(existing.panelUrl)
+                URI(
+                    old.scheme ?: "https",
+                    old.userInfo,
+                    normalizedDomain,
+                    old.port,
+                    old.path,
+                    old.query,
+                    old.fragment
+                ).toString()
+            }.getOrDefault(existing.panelUrl)
+        }
+        val updated = existing.copy(
+            name = displayName.trim().ifBlank { existing.name },
+            domain = normalizedDomain,
+            panelUrl = updatedPanelUrl,
+            installedInbounds = installedInbounds.filter(String::isNotBlank).distinct()
+        )
+        savedServers = savedServers.map { if (it.id == id) updated else it }
+        if (server?.id == id) {
+            server = updated
+            persist(updated)
+        }
+        persistServerList()
+        return updated
     }
 
     fun updateRelay(
@@ -135,6 +195,7 @@ object ServerRepository {
         server?.copy(
             sshPassword = "",
             panelPassword = "",
+            marzbanTelegramBotToken = "",
             relayPassword = ""
         )?.let(::saveServer)
     }
@@ -169,7 +230,8 @@ object ServerRepository {
                 cipher.doFinal(Base64.decode(payload, Base64.NO_WRAP)).toString(Charsets.UTF_8)
             ).toServerInfo()
         }.getOrElse {
-            preferences.edit().clear().apply()
+            // A damaged current-selection payload must never erase the independent server list.
+            preferences.edit().remove(IV).remove(PAYLOAD).apply()
             null
         }
     }
@@ -228,7 +290,10 @@ object ServerRepository {
         .put("id", id).put("name", name).put("ip", ip).put("domain", domain)
         .put("sshUsername", sshUsername).put("sshPassword", sshPassword).put("sshPort", sshPort)
         .put("sslEmail", sslEmail).put("panelUsername", panelUsername)
-        .put("panelPassword", panelPassword).put("hasRelay", hasRelay)
+        .put("panelPassword", panelPassword)
+        .put("marzbanTelegramChatId", marzbanTelegramChatId)
+        .put("marzbanTelegramBotToken", marzbanTelegramBotToken)
+        .put("hasRelay", hasRelay)
         .put("relayIp", relayIp).put("relayUsername", relayUsername)
         .put("relayPassword", relayPassword).put("relayPort", relayPort)
         .put("panelName", panelName).put("panelUrl", panelUrl)
@@ -240,6 +305,8 @@ object ServerRepository {
         sshUsername = optString("sshUsername"), sshPassword = optString("sshPassword"),
         sshPort = optInt("sshPort", 22), sslEmail = optString("sslEmail"),
         panelUsername = optString("panelUsername"), panelPassword = optString("panelPassword"),
+        marzbanTelegramChatId = optString("marzbanTelegramChatId"),
+        marzbanTelegramBotToken = optString("marzbanTelegramBotToken"),
         hasRelay = optBoolean("hasRelay"), relayIp = optString("relayIp"),
         relayUsername = optString("relayUsername"), relayPassword = optString("relayPassword"),
         relayPort = optInt("relayPort", 22), panelName = optString("panelName"),

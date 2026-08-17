@@ -14,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
@@ -23,6 +24,15 @@ import com.moonvpn.freedom.localization.localText
 
 @Composable
 fun PlanScreen(navController: NavController) {
+    LaunchedEffect(Unit) {
+        if (LicenseRepository.isPlus()) {
+            navController.navigate(Routes.PlusDashboard) {
+                popUpTo(Routes.Plan) { inclusive = true }
+                launchSingleTop = true
+            }
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()

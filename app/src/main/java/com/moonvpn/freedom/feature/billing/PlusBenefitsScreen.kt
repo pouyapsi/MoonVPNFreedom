@@ -11,26 +11,23 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.moonvpn.freedom.security.DeveloperPlusAccess
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import com.moonvpn.freedom.localization.localText
 
 @Composable
 fun PlusBenefitsScreen(
-    onContinueToPayment: () -> Unit,
-    onDeveloperActivated: () -> Unit,
+    onContinueToLogin: () -> Unit,
     onBack: () -> Unit
 ) {
     val benefits = listOf(
         localText(
-            "انتخاب و نصب واقعی هفت پنل پشتیبانی‌شده",
-            "Choose and install any of the seven supported panels",
+            "انتخاب و نصب واقعی ۴ پنل اصلی؛ پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند",
+            "Choose and install one of the 4 primary supported panels; more panels will arrive in future updates",
             "Выбор и установка любой из семи поддерживаемых панелей",
             "选择并安装七种受支持面板中的任意一种"
         ),
@@ -123,16 +120,16 @@ fun PlusBenefitsScreen(
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
                     text = localText(
-                        "هزینه فعال‌سازی",
-                        "Activation price",
-                        "Стоимость активации",
-                        "激活价格"
+                        "هزینه ماهانه",
+                        "Monthly price",
+                        "Ежемесячная стоимость",
+                        "月费"
                     ),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "4 TON",
+                    text = "4 GRAM (Toncoin) / 30 days",
                     style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp)
@@ -161,36 +158,17 @@ fun PlusBenefitsScreen(
         )
 
         Button(
-            onClick = onContinueToPayment,
+            onClick = onContinueToLogin,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
                 localText(
-                    "ادامه و پرداخت 4 TON",
-                    "Continue and pay 4 TON",
-                    "Продолжить и оплатить 4 TON",
-                    "继续并支付 4 TON"
+                    "ورود یا ساخت حساب",
+                    "Sign in or create account",
+                    "Войти или создать аккаунт",
+                    "登录或创建账户"
                 )
             )
-        }
-
-        if (DeveloperPlusAccess.isAvailable) {
-            OutlinedButton(
-                onClick = {
-                    DeveloperPlusAccess.grant()
-                    onDeveloperActivated()
-                },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    localText(
-                        "ورود مالک به Plus (فقط نسخه Debug)",
-                        "Owner Plus access (Debug build only)",
-                        "Доступ владельца к Plus (только Debug)",
-                        "所有者 Plus 权限（仅限调试版）"
-                    )
-                )
-            }
         }
 
     }

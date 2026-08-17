@@ -13,7 +13,7 @@
     <string name="btn_start_free">免费开始</string>
     <string name="plan_plus_title">Plus</string>
     <string name="plan_plus_desc">完整的服务器管理和高级功能。</string>
-    <string name="btn_upgrade_plus">升级到 Plus — 4 TON</string>
+    <string name="btn_upgrade_plus">Plus — 每 30 天 4 GRAM（Toncoin）</string>
     <string name="server_setup_title">服务器设置</string>
     <string name="server_ip_label">服务器 IP 地址</string>
     <string name="ssh_user_label">SSH 用户名</string>

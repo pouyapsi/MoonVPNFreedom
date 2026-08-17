@@ -15,14 +15,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
@@ -31,9 +35,21 @@ import com.moonvpn.freedom.ui.components.WizardBackButton
 @Composable
 fun SavedServersScreen(navController: NavController) {
     val uriHandler = LocalUriHandler.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var servers by remember { mutableStateOf(ServerRepository.listServers()) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val current = ServerRepository.getServer()
+    var expandedServerId by remember { mutableStateOf(current?.id.orEmpty()) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                servers = ServerRepository.listServers()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val pendingDelete = servers.firstOrNull { it.id == pendingDeleteId }
     if (pendingDelete != null) {
@@ -75,6 +91,15 @@ fun SavedServersScreen(navController: NavController) {
             localText("فهرست سرورها", "Saved servers", "Сохранённые серверы", "已保存的服务器"),
             style = MaterialTheme.typography.headlineSmall
         )
+        Button(
+            onClick = {
+                ServerRepository.beginNewServer()
+                navController.navigate(Routes.ServerSetup)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText("افزودن سرور دیگر", "Add another server", "Добавить другой сервер", "添加另一台服务器"))
+        }
         if (servers.isEmpty()) {
             Text(localText(
                 "هنوز سروری ذخیره نشده است. پس از تحویل پنل، گزینهٔ ذخیره در فهرست را بزنید.",
@@ -99,7 +124,10 @@ fun SavedServersScreen(navController: NavController) {
                 ) { Text(localText("ذخیرهٔ سرور فعلی", "Save current server", "Сохранить текущий сервер", "保存当前服务器")) }
             } else {
                 Button(
-                    onClick = { navController.navigate(Routes.ServerSetup) },
+                    onClick = {
+                        ServerRepository.beginNewServer()
+                        navController.navigate(Routes.ServerSetup)
+                    },
                     modifier = Modifier.fillMaxWidth()
                 ) { Text(localText("افزودن سرور", "Add server", "Добавить сервер", "添加服务器")) }
             }
@@ -107,6 +135,7 @@ fun SavedServersScreen(navController: NavController) {
         servers.forEach { server ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val expanded = expandedServerId == server.id
                     Text(
                         server.name.ifBlank { server.domain.ifBlank { server.ip } },
                         style = MaterialTheme.typography.titleMedium
@@ -123,6 +152,39 @@ fun SavedServersScreen(navController: NavController) {
                         )
                     }
                     if (server.domain.isNotBlank()) Text("Domain: ${server.domain}")
+                    OutlinedButton(
+                        onClick = {
+                            expandedServerId = if (expanded) "" else server.id
+                            ServerRepository.selectServer(server.id)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(if (expanded) "Hide server tools" else "Open server tools")
+                    }
+                    if (expanded) {
+                    OutlinedButton(
+                        onClick = {
+                            ServerRepository.selectServer(server.id)
+                            navController.navigate(Routes.ServerSettings)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText(
+                            "تنظیمات سرور، دامنه و Inbound",
+                            "Server, domain and inbound settings",
+                            "Настройки сервера, домена и входящих",
+                            "服务器、域名和入站设置"
+                        ))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            ServerRepository.selectServer(server.id)
+                            navController.navigate(Routes.ServerTerminal)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Server terminal")
+                    }
                     Button(
                         onClick = {
                             ServerRepository.selectServer(server.id)
@@ -130,6 +192,15 @@ fun SavedServersScreen(navController: NavController) {
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) { Text(localText("بررسی و رفع ایراد کانفیگ‌ها", "Check and repair configurations", "Проверить и исправить конфигурации", "检查并修复配置")) }
+                    OutlinedButton(
+                        onClick = {
+                            ServerRepository.selectServer(server.id)
+                            navController.navigate(Routes.SwapManagement)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText("مدیریت حافظه Swap", "Manage Swap memory", "Управление Swap", "管理交换内存"))
+                    }
                     OutlinedButton(
                         onClick = {
                             ServerRepository.selectServer(server.id)
@@ -150,6 +221,7 @@ fun SavedServersScreen(navController: NavController) {
                             ),
                             color = MaterialTheme.colorScheme.error
                         )
+                    }
                     }
                 }
             }

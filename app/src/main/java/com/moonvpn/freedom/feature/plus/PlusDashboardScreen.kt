@@ -63,6 +63,18 @@ fun PlusDashboardScreen(navController: NavController) {
         ) { Text(localText("افزودن سرور و نصب پنل", "Add server and install panel", "Добавить сервер и установить панель", "添加服务器并安装面板")) }
 
         OutlinedButton(
+            onClick = { navController.navigate(Routes.InfrastructureStore) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText(
+                "خرید دامنه یا سرور",
+                "Buy a domain or server",
+                "Купить домен или сервер",
+                "购买域名或服务器"
+            ))
+        }
+
+        OutlinedButton(
             onClick = { navController.navigate(Routes.SavedServers) },
             modifier = Modifier.fillMaxWidth()
         ) { Text(localText("فهرست سرورها", "Saved servers", "Сохранённые серверы", "已保存的服务器")) }

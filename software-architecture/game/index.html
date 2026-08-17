@@ -1,0 +1,631 @@
+<!DOCTYPE html>
+<html lang="fa">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>قارچ خور - مرحله ۱</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body {
+    background:#1a1a2e; color:#fff;
+    font-family:'Segoe UI',Tahoma,sans-serif;
+    display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    min-height:100vh; gap:12px; user-select:none;
+  }
+  h1 { font-size:20px; letter-spacing:1px; color:#ffd93d; }
+  #wrap { position:relative; }
+  canvas {
+    display:block; border:4px solid #16213e; border-radius:6px;
+    image-rendering:pixelated; background:#5c94fc;
+    box-shadow:0 10px 40px rgba(0,0,0,.5);
+  }
+  #overlay {
+    position:absolute; inset:0;
+    display:flex; flex-direction:column;
+    align-items:center; justify-content:center;
+    background:rgba(0,0,0,.75); border-radius:4px;
+    text-align:center; gap:14px; padding:20px;
+  }
+  #overlay.hidden { display:none; }
+  #overlay h2 { font-size:32px; color:#ffd93d; }
+  #overlay p { font-size:15px; line-height:1.9; color:#ddd; }
+  kbd {
+    background:#333; border:1px solid #666; border-bottom-width:3px;
+    border-radius:4px; padding:2px 8px; font-family:monospace; color:#ffd93d;
+  }
+  button {
+    background:#ffd93d; color:#1a1a2e; border:none;
+    padding:12px 32px; font-size:17px; font-weight:bold;
+    border-radius:6px; cursor:pointer; font-family:inherit;
+  }
+  button:hover { background:#ffe873; }
+  .hint { font-size:12px; color:#888; }
+</style>
+</head>
+<body>
+
+<h1>🍄 قارچ خور — مرحله ۱</h1>
+
+<div id="wrap">
+  <canvas id="cv" width="900" height="480"></canvas>
+  <div id="overlay">
+    <h2>قارچ خور</h2>
+    <p>
+      <kbd>←</kbd> <kbd>→</kbd> حرکت &nbsp;•&nbsp; <kbd>Space</kbd> پرش<br>
+      <kbd>Shift</kbd> نگه دار = دویدن &nbsp;•&nbsp; <kbd>R</kbd> شروع دوباره<br>
+      روی سر دشمن بپر تا لهش کنی 👟<br>
+      بلوک‌های <span style="color:#ffd93d">؟</span> رو از زیر بزن تا قارچ و سکه بیاد
+    </p>
+    <button id="startBtn">شروع بازی</button>
+  </div>
+</div>
+
+<p class="hint">اگه صفحه جواب نداد، یه بار روی بازی کلیک کن</p>
+
+<script>
+"use strict";
+
+const cv  = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+const W = cv.width, H = cv.height;
+const TILE = 40;
+const GRAVITY = 0.65;
+
+// ── سطح مرحله ───────────────────────────────────────────────
+// X=زمین  B=آجر  ?=بلوک سوال  P=لوله  G=دشمن  F=پرچم  .=خالی
+const LEVEL = [
+"............................................................................",
+"............................................................................",
+"............................................................................",
+"...........................................................................F",
+".....................?..............BB?BB..................................F",
+"...........................................................................F",
+"...............?..B?B?B.......................B?B..........................F",
+"...........................................................G..............FF",
+"..............................PP..........G..........BBBB.................FF",
+"........G............PP.......PP..........................................FF",
+"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX...XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+"XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX...XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX",
+];
+
+const COLS = LEVEL[0].length;
+const LEVEL_W = COLS * TILE;
+
+// ── وضعیت بازی ──────────────────────────────────────────────
+let solids, qblocks, enemies, coins, mushrooms, particles;
+let player, camX, score, coinCount, lives, state, flagX, timeLeft, frame;
+
+function buildLevel() {
+  solids = []; qblocks = []; enemies = [];
+  coins = []; mushrooms = []; particles = [];
+  flagX = LEVEL_W - 120;
+
+  for (let r = 0; r < LEVEL.length; r++) {
+    for (let c = 0; c < COLS; c++) {
+      const ch = LEVEL[r][c];
+      const x = c * TILE, y = r * TILE;
+      if (ch === 'X') solids.push({x, y, w:TILE, h:TILE, type:'ground'});
+      else if (ch === 'B') solids.push({x, y, w:TILE, h:TILE, type:'brick'});
+      else if (ch === 'P') solids.push({x, y, w:TILE, h:TILE, type:'pipe'});
+      else if (ch === '?') qblocks.push({x, y, w:TILE, h:TILE, used:false, bump:0, gives: (c % 3 === 0) ? 'mushroom' : 'coin'});
+      else if (ch === 'G') enemies.push(makeEnemy(x, y));
+      else if (ch === 'F') flagX = Math.min(flagX, x);
+    }
+  }
+}
+
+function makeEnemy(x, y) {
+  return { x, y, w:34, h:34, vx:-1.1, vy:0, alive:true, squashT:0 };
+}
+
+function resetPlayer(keepScore) {
+  player = {
+    x:60, y:H - 200, w:28, h:36,
+    vx:0, vy:0, onGround:false, face:1,
+    big:false, invuln:0, dead:false, deadT:0, walkT:0
+  };
+  camX = 0;
+  if (!keepScore) { score = 0; coinCount = 0; lives = 3; }
+  timeLeft = 300 * 60;
+}
+
+function startGame() {
+  buildLevel();
+  resetPlayer(false);
+  state = 'play';
+  frame = 0;
+  overlay.classList.add('hidden');
+}
+
+// ── ورودی ───────────────────────────────────────────────────
+const keys = {};
+const JUMP_KEYS = ['Space','ArrowUp','KeyW','KeyZ'];
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  if (e.code === 'KeyR') startGame();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+cv.addEventListener('click', () => cv.focus());
+
+const jumpHeld = () => JUMP_KEYS.some(k => keys[k]);
+
+// ── برخورد ──────────────────────────────────────────────────
+function hit(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x &&
+         a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function allSolids() {
+  const list = solids.slice();
+  for (const q of qblocks) list.push(q);
+  return list;
+}
+
+// حرکت با تفکیک محور — جلوگیری از گیر کردن در گوشه‌ها
+function moveEntity(e, blocks, onBumpHead) {
+  e.x += e.vx;
+  for (const b of blocks) {
+    if (!hit(e, b)) continue;
+    if (e.vx > 0) e.x = b.x - e.w;
+    else if (e.vx < 0) e.x = b.x + b.w;
+    e.vx = 0;
+  }
+
+  e.vy += GRAVITY;
+  if (e.vy > 16) e.vy = 16;
+  e.y += e.vy;
+  e.onGround = false;
+
+  for (const b of blocks) {
+    if (!hit(e, b)) continue;
+    if (e.vy > 0) { e.y = b.y - e.h; e.vy = 0; e.onGround = true; }
+    else if (e.vy < 0) {
+      e.y = b.y + b.h; e.vy = 0;
+      if (onBumpHead) onBumpHead(b);
+    }
+  }
+}
+
+// ── ذرات ────────────────────────────────────────────────────
+function burst(x, y, color, n) {
+  for (let i = 0; i < n; i++) {
+    particles.push({
+      x, y, color, life:30,
+      vx:(Math.random()-.5)*6,
+      vy:-Math.random()*5 - 1
+    });
+  }
+}
+
+function popScore(x, y, text) {
+  particles.push({ x, y, text, life:50, vx:0, vy:-1.4, color:'#fff' });
+}
+
+// ── منطق بازی ───────────────────────────────────────────────
+function update() {
+  frame++;
+
+  if (state === 'play') {
+    timeLeft--;
+    if (timeLeft <= 0) killPlayer();
+  }
+
+  // ---- بازیکن ----
+  if (!player.dead && state === 'play') {
+    const run   = keys['ShiftLeft'] || keys['ShiftRight'];
+    const maxSp = run ? 6.2 : 3.6;
+    const accel = 0.5, fric = 0.78;
+
+    if (keys['ArrowLeft']  || keys['KeyA']) { player.vx -= accel; player.face = -1; }
+    if (keys['ArrowRight'] || keys['KeyD']) { player.vx += accel; player.face =  1; }
+    if (!(keys['ArrowLeft']||keys['KeyA']||keys['ArrowRight']||keys['KeyD'])) player.vx *= fric;
+
+    player.vx = Math.max(-maxSp, Math.min(maxSp, player.vx));
+    if (Math.abs(player.vx) < 0.06) player.vx = 0;
+
+    if (jumpHeld() && player.onGround) {
+      player.vy = -13.2;
+      player.onGround = false;
+    }
+    // پرش متغیر: زود رها کنی، کوتاه‌تر می‌پری
+    if (!jumpHeld() && player.vy < -4) player.vy = -4;
+
+    player.h = player.big ? 52 : 36;
+    player.w = player.big ? 32 : 28;
+
+    moveEntity(player, allSolids(), b => {
+      if (b.used === undefined) return;      // آجر معمولی
+      if (b.used) return;
+      b.used = true; b.bump = 10;
+      if (b.gives === 'mushroom') {
+        mushrooms.push({ x:b.x+4, y:b.y-32, w:32, h:32, vx:1.7, vy:0, onGround:false });
+      } else {
+        coinCount++; score += 200;
+        burst(b.x + TILE/2, b.y, '#ffd93d', 8);
+        popScore(b.x + 10, b.y - 10, '200');
+      }
+    });
+
+    if (Math.abs(player.vx) > 0.4 && player.onGround) player.walkT += Math.abs(player.vx) * 0.13;
+    if (player.invuln > 0) player.invuln--;
+    if (player.x < 0) { player.x = 0; player.vx = 0; }
+    if (player.y > H + 200) killPlayer();
+
+    if (player.x + player.w >= flagX && state === 'play') {
+      state = 'win';
+      score += Math.floor(timeLeft / 60) * 10;
+      showOverlay('🏁 بردی!', `امتیاز: ${score} — سکه: ${coinCount}`, 'دوباره');
+    }
+  }
+
+  if (player.dead) {
+    player.deadT++;
+    player.vy += GRAVITY * 0.7;
+    player.y += player.vy;
+    if (player.deadT > 100) {
+      if (lives > 0) { buildLevel(); resetPlayer(true); }
+      else {
+        state = 'over';
+        showOverlay('💀 باختی', `امتیاز نهایی: ${score}`, 'شروع دوباره');
+      }
+    }
+  }
+
+  // ---- دشمن‌ها ----
+  for (const e of enemies) {
+    if (!e.alive) { if (e.squashT > 0) e.squashT--; continue; }
+    if (e.x - camX < -200 || e.x - camX > W + 400) continue;   // فقط نزدیک دوربین
+
+    const before = e.vx;
+    moveEntity(e, allSolids(), null);
+    if (e.vx === 0) e.vx = -before;      // به دیوار خورد → برگرد
+
+    // لبه پرتگاه؟ برگرد
+    const probeX = e.vx > 0 ? e.x + e.w + 3 : e.x - 3;
+    const groundBelow = allSolids().some(b =>
+      probeX > b.x && probeX < b.x + b.w &&
+      e.y + e.h + 6 > b.y && e.y + e.h < b.y + b.h
+    );
+    if (!groundBelow && e.onGround) e.vx = -e.vx;
+
+    if (e.y > H + 100) e.alive = false;
+
+    if (!player.dead && player.invuln === 0 && hit(player, e)) {
+      const stomping = player.vy > 0 && (player.y + player.h - e.y) < 24;
+      if (stomping) {
+        e.alive = false; e.squashT = 26;
+        player.vy = jumpHeld() ? -12 : -8;
+        score += 100;
+        popScore(e.x, e.y - 10, '100');
+        burst(e.x + e.w/2, e.y + e.h/2, '#8b4513', 6);
+      } else {
+        hurtPlayer();
+      }
+    }
+  }
+
+  // ---- قارچ‌ها ----
+  for (let i = mushrooms.length - 1; i >= 0; i--) {
+    const m = mushrooms[i];
+    const before = m.vx;
+    moveEntity(m, allSolids(), null);
+    if (m.vx === 0) m.vx = -before;
+    if (m.y > H + 100) { mushrooms.splice(i, 1); continue; }
+
+    if (!player.dead && hit(player, m)) {
+      mushrooms.splice(i, 1);
+      if (!player.big) {
+        player.big = true;
+        player.y -= 16;
+        burst(player.x + 14, player.y + 20, '#ff4757', 14);
+      }
+      score += 1000;
+      popScore(m.x, m.y - 10, '1000');
+    }
+  }
+
+  // ---- بلوک‌ها و ذرات ----
+  for (const q of qblocks) if (q.bump > 0) q.bump--;
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx; p.y += p.vy;
+    if (!p.text) p.vy += 0.32;
+    if (--p.life <= 0) particles.splice(i, 1);
+  }
+
+  // ---- دوربین ----
+  const target = player.x - W * 0.38;
+  camX += (target - camX) * 0.11;
+  camX = Math.max(0, Math.min(camX, LEVEL_W - W));
+}
+
+function hurtPlayer() {
+  if (player.big) {
+    player.big = false;
+    player.invuln = 90;
+    burst(player.x + 14, player.y + 20, '#fff', 10);
+  } else {
+    killPlayer();
+  }
+}
+
+function killPlayer() {
+  if (player.dead) return;
+  player.dead = true;
+  player.deadT = 0;
+  player.vy = -11;
+  lives--;
+}
+
+// ── رسم ─────────────────────────────────────────────────────
+function drawBackground() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#5c94fc');
+  g.addColorStop(1, '#9bd0ff');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+
+  // ابرها (پارالاکس)
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  for (let i = 0; i < 9; i++) {
+    const cx = (i * 340 - camX * 0.35) % (LEVEL_W) ;
+    const cy = 50 + (i % 3) * 45;
+    for (const [ox, oy, r] of [[0,0,22],[22,4,17],[-20,5,15],[8,-10,15]]) {
+      ctx.beginPath();
+      ctx.arc(cx + ox, cy + oy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // تپه‌ها
+  ctx.fillStyle = 'rgba(60,170,60,.55)';
+  for (let i = 0; i < 7; i++) {
+    const hx = i * 460 - camX * 0.6;
+    ctx.beginPath();
+    ctx.moveTo(hx - 110, H - 80);
+    ctx.quadraticCurveTo(hx, H - 230, hx + 110, H - 80);
+    ctx.fill();
+  }
+}
+
+function drawTile(b) {
+  const x = b.x - camX, y = b.y;
+  if (x < -TILE || x > W) return;
+
+  if (b.type === 'ground') {
+    ctx.fillStyle = '#c84c0c'; ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = '#e07020';
+    ctx.fillRect(x+3, y+3, 15, 13);  ctx.fillRect(x+22, y+3, 15, 13);
+    ctx.fillRect(x+3, y+22, 15, 13); ctx.fillRect(x+22, y+22, 15, 13);
+  } else if (b.type === 'brick') {
+    ctx.fillStyle = '#b5651d'; ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#7a3f10'; ctx.lineWidth = 2;
+    ctx.strokeRect(x+1, y+1, TILE-2, TILE-2);
+    ctx.beginPath();
+    ctx.moveTo(x, y+20); ctx.lineTo(x+TILE, y+20);
+    ctx.moveTo(x+20, y); ctx.lineTo(x+20, y+20);
+    ctx.moveTo(x+10, y+20); ctx.lineTo(x+10, y+TILE);
+    ctx.stroke();
+  } else if (b.type === 'pipe') {
+    ctx.fillStyle = '#00a800'; ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = '#00d000'; ctx.fillRect(x+5, y, 9, TILE);
+    ctx.strokeStyle = '#005000'; ctx.lineWidth = 2;
+    ctx.strokeRect(x+1, y+1, TILE-2, TILE-2);
+  }
+}
+
+function drawQBlock(q) {
+  const x = q.x - camX, y = q.y - q.bump;
+  if (x < -TILE || x > W) return;
+
+  if (q.used) {
+    ctx.fillStyle = '#8b6914'; ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#5a4410'; ctx.lineWidth = 2;
+    ctx.strokeRect(x+2, y+2, TILE-4, TILE-4);
+  } else {
+    const pulse = Math.sin(frame * 0.08) * 18;
+    ctx.fillStyle = `rgb(${228+pulse|0},${160+pulse|0},20)`;
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.strokeStyle = '#8a5a00'; ctx.lineWidth = 3;
+    ctx.strokeRect(x+2, y+2, TILE-4, TILE-4);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 25px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('?', x + TILE/2, y + 29);
+    ctx.textAlign = 'left';
+  }
+}
+
+function drawPlayer() {
+  if (player.invuln > 0 && frame % 8 < 4) return;
+
+  const x = player.x - camX, y = player.y;
+  const w = player.w, h = player.h;
+  const bob = (player.onGround && Math.abs(player.vx) > 0.4)
+              ? Math.sin(player.walkT) * 2 : 0;
+
+  ctx.save();
+  if (player.dead) {
+    ctx.translate(x + w/2, y + h/2);
+    ctx.rotate(player.deadT * 0.13);
+    ctx.translate(-w/2, -h/2);
+  } else {
+    ctx.translate(x, y + bob);
+  }
+
+  const headH = player.big ? 18 : 14;
+  // کلاه
+  ctx.fillStyle = '#e52521';
+  ctx.fillRect(0, 0, w, headH * 0.5);
+  ctx.fillRect(player.face > 0 ? w - 6 : -4, headH*0.35, 10, 4);
+  // صورت
+  ctx.fillStyle = '#fdbc8c';
+  ctx.fillRect(2, headH*0.5, w-4, headH*0.6);
+  // چشم
+  ctx.fillStyle = '#222';
+  ctx.fillRect(player.face > 0 ? w-11 : 6, headH*0.62, 4, 5);
+  // لباس
+  ctx.fillStyle = '#e52521';
+  ctx.fillRect(1, headH*1.1, w-2, h*0.32);
+  // اورال
+  ctx.fillStyle = '#2f5fd0';
+  ctx.fillRect(3, headH*1.1 + h*0.22, w-6, h - (headH*1.1 + h*0.22) - 5);
+  // پاها
+  ctx.fillStyle = '#5a2d0c';
+  const legOff = (player.onGround && Math.abs(player.vx) > 0.4) ? Math.sin(player.walkT)*4 : 0;
+  ctx.fillRect(2 + legOff, h - 6, 11, 6);
+  ctx.fillRect(w - 13 - legOff, h - 6, 11, 6);
+
+  ctx.restore();
+}
+
+function drawEnemy(e) {
+  const x = e.x - camX, y = e.y;
+  if (x < -60 || x > W + 60) return;
+
+  if (!e.alive) {
+    if (e.squashT <= 0) return;
+    ctx.fillStyle = '#8b4513';
+    ctx.fillRect(x, y + e.h - 10, e.w, 10);
+    return;
+  }
+
+  const wob = Math.sin(frame * 0.16) * 2;
+  ctx.fillStyle = '#8b4513';
+  ctx.beginPath();
+  ctx.ellipse(x + e.w/2, y + 13, e.w/2, 13, 0, 0, Math.PI*2);
+  ctx.fill();
+  ctx.fillStyle = '#5a2d0c';
+  ctx.fillRect(x + 3, y + 20, e.w - 6, 11);
+  ctx.fillStyle = '#3a1d06';
+  ctx.fillRect(x + 1 + wob, y + 30, 10, 5);
+  ctx.fillRect(x + e.w - 11 - wob, y + 30, 10, 5);
+  // چشم‌های عصبانی
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(x + 7, y + 9, 8, 8);
+  ctx.fillRect(x + e.w - 15, y + 9, 8, 8);
+  ctx.fillStyle = '#000';
+  const look = e.vx < 0 ? 0 : 3;
+  ctx.fillRect(x + 8 + look, y + 11, 4, 5);
+  ctx.fillRect(x + e.w - 14 + look, y + 11, 4, 5);
+}
+
+function drawMushroom(m) {
+  const x = m.x - camX, y = m.y;
+  if (x < -60 || x > W + 60) return;
+  ctx.fillStyle = '#f5deb3';
+  ctx.fillRect(x + 5, y + 17, m.w - 10, 15);
+  ctx.fillStyle = '#e52521';
+  ctx.beginPath();
+  ctx.ellipse(x + m.w/2, y + 17, m.w/2, 15, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(x + 9,  y + 12, 4.5, 0, Math.PI*2); ctx.fill();
+  ctx.beginPath(); ctx.arc(x + 23, y + 13, 4,   0, Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#000';
+  ctx.fillRect(x + 10, y + 23, 3, 3);
+  ctx.fillRect(x + 19, y + 23, 3, 3);
+}
+
+function drawFlag() {
+  const x = flagX - camX;
+  if (x < -100 || x > W + 100) return;
+  ctx.fillStyle = '#c0c0c0';
+  ctx.fillRect(x, H - 400, 6, 320);
+  ctx.fillStyle = '#2ecc71';
+  ctx.beginPath();
+  ctx.moveTo(x + 6, H - 395);
+  ctx.lineTo(x + 6 + 55, H - 375);
+  ctx.lineTo(x + 6, H - 355);
+  ctx.fill();
+  ctx.fillStyle = '#ffd93d';
+  ctx.beginPath();
+  ctx.arc(x + 3, H - 404, 8, 0, Math.PI*2);
+  ctx.fill();
+}
+
+function drawHUD() {
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  ctx.fillRect(0, 0, W, 40);
+  ctx.fillStyle = '#fff';
+  ctx.font = 'bold 17px monospace';
+  ctx.textAlign = 'left';
+  ctx.fillText(`SCORE ${String(score).padStart(6,'0')}`, 16, 26);
+  ctx.fillStyle = '#ffd93d';
+  ctx.fillText(`🪙 ${String(coinCount).padStart(2,'0')}`, 210, 26);
+  ctx.fillStyle = '#ff6b6b';
+  ctx.fillText(`♥ ${lives}`, 320, 26);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(`TIME ${Math.max(0, Math.ceil(timeLeft/60))}`, 420, 26);
+
+  // نوار پیشرفت
+  const prog = Math.min(1, player.x / flagX);
+  ctx.fillStyle = 'rgba(255,255,255,.25)';
+  ctx.fillRect(600, 14, 270, 12);
+  ctx.fillStyle = '#2ecc71';
+  ctx.fillRect(600, 14, 270 * prog, 12);
+  ctx.fillStyle = '#fff';
+  ctx.font = '15px monospace';
+  ctx.fillText('🏁', 875, 26);
+}
+
+function draw() {
+  drawBackground();
+  drawFlag();
+  for (const b of solids)  drawTile(b);
+  for (const q of qblocks) drawQBlock(q);
+  for (const m of mushrooms) drawMushroom(m);
+  for (const e of enemies) drawEnemy(e);
+  drawPlayer();
+
+  for (const p of particles) {
+    const alpha = Math.max(0, p.life / 40);
+    ctx.globalAlpha = Math.min(1, alpha);
+    if (p.text) {
+      ctx.fillStyle = p.color;
+      ctx.font = 'bold 15px monospace';
+      ctx.textAlign = 'left';
+      ctx.fillText(p.text, p.x - camX, p.y);
+    } else {
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - camX, p.y, 5, 5);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  drawHUD();
+}
+
+// ── حلقه اصلی ───────────────────────────────────────────────
+function loop() {
+  if (state === 'play' || state === 'win' || state === 'over') {
+    if (state === 'play') update();
+    draw();
+  }
+  requestAnimationFrame(loop);
+}
+
+// ── رابط کاربری ─────────────────────────────────────────────
+const overlay  = document.getElementById('overlay');
+const startBtn = document.getElementById('startBtn');
+
+function showOverlay(title, msg, btn) {
+  overlay.classList.remove('hidden');
+  overlay.querySelector('h2').textContent = title;
+  overlay.querySelector('p').innerHTML = msg + '<br><span style="font-size:13px;color:#999">یا کلید <kbd>R</kbd> رو بزن</span>';
+  startBtn.textContent = btn;
+}
+
+startBtn.addEventListener('click', startGame);
+
+buildLevel();
+resetPlayer(false);
+state = 'menu';
+frame = 0;
+draw();
+loop();
+</script>
+</body>
+</html>

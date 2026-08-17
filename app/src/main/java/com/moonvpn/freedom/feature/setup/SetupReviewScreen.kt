@@ -12,7 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.moonvpn.freedom.data.license.LicenseRepository
+import com.moonvpn.freedom.data.license.PlanType
 import androidx.navigation.NavController
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import com.moonvpn.freedom.navigation.Routes
@@ -20,7 +20,7 @@ import com.moonvpn.freedom.navigation.Routes
 @Composable
 fun SetupReviewScreen(navController: NavController) {
     val state = SetupFlowRepository.current()
-    val plus = LicenseRepository.isPlus()
+    val plus = state.plan == PlanType.PLUS
 
     Column(
         modifier = Modifier

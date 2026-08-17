@@ -1,0 +1,48 @@
+package com.moonvpn.freedom.feature.setup
+
+import com.moonvpn.freedom.installer.PanelType
+
+data class PanelCatalogEntry(
+    val panel: PanelType,
+    val title: String,
+    val capabilities: List<String>,
+    val requirements: List<String>,
+    val limitations: List<String>,
+    val recommended: Boolean = false
+)
+
+object PanelCatalog {
+    val entries = listOf(
+        PanelCatalogEntry(PanelType.MARZBAN, "Marzban",
+            listOf("Xray", "REST API", "Multi-node", "VLESS / VMess / Trojan / Shadowsocks"),
+            listOf("Linux VPS", "Domain and SSL"),
+            emptyList(), true),
+        PanelCatalogEntry(PanelType.PASARGUARD, "PasarGuard",
+            listOf("Xray", "Hysteria2", "REST API", "Multi-node"),
+            listOf("Docker-capable Linux", "Domain and SSL"),
+            listOf("Owner account is finalized after installation"), true),
+        PanelCatalogEntry(PanelType.MARZNESHIN, "Marzneshin",
+            listOf("Xray through Marznode", "Multi-node", "REST API"),
+            listOf("Docker Compose", "Marznode configuration"),
+            listOf("Panel and proxy node are separate components")),
+        PanelCatalogEntry(PanelType.HIDDIFY, "Hiddify Manager",
+            listOf("Xray", "Sing-box", "Reality", "Hysteria2", "TUIC"),
+            listOf("Clean Ubuntu 22.04 server"),
+            listOf("Installer may conflict with other services")),
+        PanelCatalogEntry(PanelType.THREE_X_UI, "3x-ui",
+            listOf("Xray", "Hysteria2", "REST API"),
+            listOf("Supported Linux distribution"),
+            listOf("Official documentation recommends personal use")),
+        PanelCatalogEntry(PanelType.REMNAWAVE, "Remnawave",
+            listOf("Xray Node", "Automatic local node", "REST API", "Subscription service"),
+            listOf("Docker Compose", "2 GB RAM", "Domain and reverse proxy"),
+            listOf("A dedicated node is required and MoonVPN installs it automatically")),
+        PanelCatalogEntry(PanelType.ALIREZA_X_UI, "Alireza X-UI",
+            listOf("Xray", "REST API", "VLESS / VMess / Trojan / Shadowsocks"),
+            listOf("Supported Linux distribution"),
+            listOf("Upstream recommends non-production use"))
+    )
+
+    fun entry(panel: PanelType): PanelCatalogEntry =
+        checkNotNull(entries.firstOrNull { it.panel == panel })
+}

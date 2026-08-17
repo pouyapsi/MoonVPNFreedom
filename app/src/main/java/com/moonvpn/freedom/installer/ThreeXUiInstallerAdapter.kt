@@ -29,16 +29,20 @@ class ThreeXUiInstallerAdapter(
             set -eu
             dir=/var/backups/moonvpn; mkdir -p "${'$'}dir"; stamp=${'$'}(date -u +%Y%m%dT%H%M%SZ)
             archive="${'$'}dir/3x-ui-${'$'}stamp.tar.gz"; paths=""
-            [ -d /etc/x-ui ] && paths="${'$'}paths etc/x-ui"
-            [ -d /usr/local/x-ui ] && paths="${'$'}paths usr/local/x-ui"
-            [ -f /etc/default/x-ui ] && paths="${'$'}paths etc/default/x-ui"
-            [ -f /etc/systemd/system/x-ui.service ] && paths="${'$'}paths etc/systemd/system/x-ui.service"
+            if [ -d /etc/x-ui ]; then paths="${'$'}paths etc/x-ui"; fi
+            if [ -d /usr/local/x-ui ]; then paths="${'$'}paths usr/local/x-ui"; fi
+            if [ -f /etc/default/x-ui ]; then paths="${'$'}paths etc/default/x-ui"; fi
+            if [ -f /etc/systemd/system/x-ui.service ]; then paths="${'$'}paths etc/systemd/system/x-ui.service"; fi
             if [ -z "${'$'}paths" ]; then echo NONE; else
               tar -C / -czf "${'$'}archive" ${'$'}paths; chmod 600 "${'$'}archive"
               sha256sum "${'$'}archive" > "${'$'}archive.sha256"; echo "${'$'}archive"
             fi
         """.trimIndent(), 300)
-        check(result.success) { result.error ?: result.stderr }
+        check(result.success) {
+            listOfNotNull(result.error, result.stderr.ifBlank { null }, result.stdout.ifBlank { null })
+                .joinToString("\n")
+                .ifBlank { "Could not create the 3x-ui backup." }
+        }
         val path = result.stdout.lineSequence().map(String::trim)
             .lastOrNull { it == "NONE" || it.startsWith("/var/backups/moonvpn/3x-ui-") }
         return PanelBackup(path?.takeUnless { it == "NONE" })
@@ -70,11 +74,13 @@ class ThreeXUiInstallerAdapter(
         val user64 = encode(username)
         val pass64 = encode(password)
         val host64 = encode(domain)
+        val email64 = encode(server.email?.trim()?.takeIf { it.contains("@") } ?: "admin@$domain")
         val result = executor.executeDetailedAsRoot(server, """
             set -euo pipefail
             username=${'$'}(printf '%s' '$user64' | base64 -d)
             password=${'$'}(printf '%s' '$pass64' | base64 -d)
             public_host=${'$'}(printf '%s' '$host64' | base64 -d)
+            acme_email=${'$'}(printf '%s' '$email64' | base64 -d)
             panel_port=${'$'}(python3 - <<'PY'
             import socket
             s=socket.socket(); s.bind(('',0)); print(s.getsockname()[1]); s.close()
@@ -95,7 +101,7 @@ class ThreeXUiInstallerAdapter(
             test "${'$'}XUI_PANEL_PORT" = "${'$'}panel_port"
             systemctl is-active --quiet x-ui
             scheme=http
-            cert_dir="/etc/letsencrypt/live/${'$'}public_host"
+            cert_dir="/root/cert/${'$'}public_host"
             if [ -s "${'$'}cert_dir/fullchain.pem" ] && [ -s "${'$'}cert_dir/privkey.pem" ]; then
               /usr/local/x-ui/x-ui cert -webCert "${'$'}cert_dir/fullchain.pem" \
                 -webCertKey "${'$'}cert_dir/privkey.pem"
@@ -106,8 +112,53 @@ class ThreeXUiInstallerAdapter(
               done
               curl -kfsS "https://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null
             else
-              echo "A valid domain certificate is required before 3x-ui provisioning." >&2
-              exit 1
+              missing_packages=""
+              command -v socat >/dev/null 2>&1 || missing_packages="${'$'}missing_packages socat"
+              command -v openssl >/dev/null 2>&1 || missing_packages="${'$'}missing_packages openssl"
+              command -v curl >/dev/null 2>&1 || missing_packages="${'$'}missing_packages curl"
+              command -v cron >/dev/null 2>&1 || command -v crond >/dev/null 2>&1 || missing_packages="${'$'}missing_packages cron"
+              if [ -n "${'$'}missing_packages" ]; then
+                apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=30 update
+                DEBIAN_FRONTEND=noninteractive apt-get \
+                  -o Acquire::Retries=3 -o Acquire::http::Timeout=30 \
+                  install -y ${'$'}missing_packages
+              fi
+              if ss -lnt 2>/dev/null | awk '{print ${'$'}4}' | grep -Eq '(^|:)80${'$'}'; then
+                echo "Port 80 is busy; 3x-ui cannot issue the domain certificate." >&2
+                exit 70
+              fi
+              if [ ! -x /root/.acme.sh/acme.sh ]; then
+                curl -fsSL https://get.acme.sh | sh -s email="${'$'}acme_email"
+              fi
+              /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
+              mkdir -p "${'$'}cert_dir"
+              set +e
+              /root/.acme.sh/acme.sh --issue --server letsencrypt --keylength ec-256 \
+                --standalone -d "${'$'}public_host"
+              issue_status=${'$'}?
+              set -e
+              acme_fullchain="/root/.acme.sh/${'$'}{public_host}_ecc/fullchain.cer"
+              acme_key="/root/.acme.sh/${'$'}{public_host}_ecc/${'$'}public_host.key"
+              if [ "${'$'}issue_status" -ne 0 ] && { [ ! -s "${'$'}acme_fullchain" ] || [ ! -s "${'$'}acme_key" ]; }; then
+                echo "3x-ui ACME certificate issuance failed and no reusable certificate exists." >&2
+                exit "${'$'}issue_status"
+              fi
+              /root/.acme.sh/acme.sh --install-cert --ecc -d "${'$'}public_host" \
+                --fullchain-file "${'$'}cert_dir/fullchain.pem" \
+                --key-file "${'$'}cert_dir/privkey.pem" \
+                --reloadcmd "systemctl restart x-ui"
+              test -s "${'$'}cert_dir/fullchain.pem"
+              test -s "${'$'}cert_dir/privkey.pem"
+              chmod 600 "${'$'}cert_dir/privkey.pem"
+              /usr/local/x-ui/x-ui cert -webCert "${'$'}cert_dir/fullchain.pem" \
+                -webCertKey "${'$'}cert_dir/privkey.pem"
+              systemctl restart x-ui
+              scheme=https
+              for n in ${'$'}(seq 1 45); do
+                curl -kfsS "https://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null 2>&1 && break
+                sleep 2
+              done
+              curl -kfsS "https://127.0.0.1:${'$'}panel_port/${'$'}web_path/" >/dev/null
             fi
             export MOON_XUI_BASE="https://127.0.0.1:${'$'}panel_port/${'$'}web_path"
             export MOON_XUI_TOKEN="${'$'}XUI_API_TOKEN" MOON_XUI_DOMAIN="${'$'}public_host"

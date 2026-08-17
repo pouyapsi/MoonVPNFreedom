@@ -16,6 +16,7 @@ import com.moonvpn.freedom.feature.relay.RelayChoiceScreen
 import com.moonvpn.freedom.feature.testing.ConnectionCheckScreen
 import com.moonvpn.freedom.feature.billing.PlusBenefitsScreen
 import com.moonvpn.freedom.feature.billing.PlusPaymentRoute
+import com.moonvpn.freedom.feature.auth.AccountLoginScreen
 import com.moonvpn.freedom.feature.setup.MigrationSelectionScreen
 import com.moonvpn.freedom.feature.setup.PanelSelectionScreen
 import com.moonvpn.freedom.feature.setup.SetupModeScreen
@@ -27,8 +28,11 @@ import com.moonvpn.freedom.feature.delivery.DeliveryReportScreen
 import com.moonvpn.freedom.ui.screens.BuyVpsScreen
 import com.moonvpn.freedom.feature.maintenance.ServerCleanupScreen
 import com.moonvpn.freedom.feature.server.SavedServersScreen
+import com.moonvpn.freedom.feature.server.ServerSettingsScreen
 import com.moonvpn.freedom.feature.testing.ConfigurationCheckScreen
 import com.moonvpn.freedom.feature.plus.PlusDashboardScreen
+import com.moonvpn.freedom.feature.swap.SwapManagementScreen
+import com.moonvpn.freedom.feature.terminal.ServerTerminalScreen
 import com.moonvpn.freedom.data.license.LicenseRepository
 
 object Routes {
@@ -46,6 +50,7 @@ object Routes {
 
     const val Installation = "installation"
     const val PlusBenefits = "plus_benefits"
+    const val AccountLogin = "account_login"
     const val PlusPayment = "plus_payment"
     const val SetupMode = "setup_mode"
     const val PanelSelection = "panel_selection"
@@ -58,8 +63,11 @@ object Routes {
     const val InfrastructureStore = "infrastructure_store"
     const val ServerCleanup = "server_cleanup"
     const val SavedServers = "saved_servers"
+    const val ServerSettings = "server_settings"
     const val ConfigurationCheck = "configuration_check"
     const val PlusDashboard = "plus_dashboard"
+    const val SwapManagement = "swap_management"
+    const val ServerTerminal = "server_terminal"
 }
 
 @Composable
@@ -90,12 +98,20 @@ fun Navigation(
 
         composable(Routes.PlusBenefits) {
             PlusBenefitsScreen(
-                onContinueToPayment = {
-                    navController.navigate(Routes.PlusPayment)
+                onContinueToLogin = {
+                    navController.navigate(Routes.AccountLogin)
                 },
-                onDeveloperActivated = {
-                    navController.navigate(Routes.PlusDashboard) {
-                        popUpTo(Routes.Plan)
+                onBack = navController::popBackStack
+            )
+        }
+
+        composable(Routes.AccountLogin) {
+            AccountLoginScreen(
+                onAuthenticated = { hasPlus ->
+                    val destination = if (hasPlus) Routes.PlusDashboard else Routes.PlusPayment
+                    navController.navigate(destination) {
+                        popUpTo(Routes.PlusBenefits)
+                        launchSingleTop = true
                     }
                 },
                 onBack = navController::popBackStack
@@ -188,11 +204,20 @@ fun Navigation(
         composable(Routes.SavedServers) {
             SavedServersScreen(navController)
         }
+        composable(Routes.ServerSettings) {
+            ServerSettingsScreen(navController)
+        }
         composable(Routes.ConfigurationCheck) {
             ConfigurationCheckScreen(navController)
         }
         composable(Routes.PlusDashboard) {
             PlusDashboardScreen(navController)
+        }
+        composable(Routes.SwapManagement) {
+            SwapManagementScreen(navController)
+        }
+        composable(Routes.ServerTerminal) {
+            ServerTerminalScreen(navController)
         }
     }
 }

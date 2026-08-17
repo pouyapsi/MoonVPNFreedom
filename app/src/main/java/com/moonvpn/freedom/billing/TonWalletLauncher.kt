@@ -18,9 +18,9 @@ data class TonTransferLinks(
 object TonTransferLinkBuilder {
     fun create(walletAddress: String, amountTon: Double, memo: String): TonTransferLinks {
         require(walletAddress.matches(Regex("^[A-Za-z0-9_-]{48}$"))) {
-            "Invalid TON wallet address."
+            "Invalid GRAM (Toncoin) wallet address."
         }
-        require(amountTon > 0.0) { "TON amount must be positive." }
+        require(amountTon > 0.0) { "GRAM (Toncoin) amount must be positive." }
         require(memo.isNotBlank()) { "Payment comment cannot be empty." }
 
         val nanoTon = BigDecimal.valueOf(amountTon)

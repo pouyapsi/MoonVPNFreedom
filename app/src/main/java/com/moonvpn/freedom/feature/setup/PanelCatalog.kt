@@ -12,7 +12,7 @@ data class PanelCatalogEntry(
 )
 
 object PanelCatalog {
-    val entries = listOf(
+    val activeEntries = listOf(
         PanelCatalogEntry(PanelType.MARZBAN, "Marzban",
             listOf("Xray", "REST API", "Multi-node", "VLESS / VMess / Trojan / Shadowsocks"),
             listOf("Linux VPS", "Domain and SSL"),
@@ -21,18 +21,21 @@ object PanelCatalog {
             listOf("Xray", "WireGuard", "Hysteria2", "REST API", "Multi-node"),
             listOf("Docker-capable Linux", "Domain and SSL"),
             listOf("Owner account is finalized after installation"), true),
+        PanelCatalogEntry(PanelType.THREE_X_UI, "3x-ui",
+            listOf("Xray", "WireGuard", "Hysteria2", "REST API"),
+            listOf("Supported Linux distribution"),
+            listOf("Official documentation recommends personal use"), true),
+        PanelCatalogEntry(PanelType.HIDDIFY, "Hiddify Manager",
+            listOf("Xray", "Sing-box", "Reality", "Hysteria2", "TUIC"),
+            listOf("Clean Ubuntu 22.04 server"),
+            listOf("Installer may conflict with other services"), true)
+    )
+
+    val futureEntries = listOf(
         PanelCatalogEntry(PanelType.MARZNESHIN, "Marzneshin",
             listOf("Xray through Marznode", "Multi-node", "REST API"),
             listOf("Docker Compose", "Marznode configuration"),
             listOf("Panel and proxy node are separate components")),
-        PanelCatalogEntry(PanelType.HIDDIFY, "Hiddify Manager",
-            listOf("Xray", "Sing-box", "Reality", "Hysteria2", "TUIC"),
-            listOf("Clean Ubuntu 22.04 server"),
-            listOf("Installer may conflict with other services")),
-        PanelCatalogEntry(PanelType.THREE_X_UI, "3x-ui",
-            listOf("Xray", "WireGuard", "Hysteria2", "REST API"),
-            listOf("Supported Linux distribution"),
-            listOf("Official documentation recommends personal use")),
         PanelCatalogEntry(PanelType.REMNAWAVE, "Remnawave",
             listOf("Xray Node", "Automatic local node", "REST API", "Subscription service"),
             listOf("Docker Compose", "2 GB RAM", "Domain and reverse proxy"),
@@ -42,6 +45,8 @@ object PanelCatalog {
             listOf("Supported Linux distribution"),
             listOf("Upstream recommends non-production use"))
     )
+
+    val entries = activeEntries + futureEntries
 
     fun entry(panel: PanelType): PanelCatalogEntry =
         checkNotNull(entries.firstOrNull { it.panel == panel })

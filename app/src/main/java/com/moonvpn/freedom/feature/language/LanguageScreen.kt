@@ -35,9 +35,9 @@ fun LanguageScreen(navController: NavController) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Language  •  زبان", style = MaterialTheme.typography.headlineMedium)
+        Text("Language / زبان", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "Select your preferred language",
+            "Choose the app language",
             modifier = Modifier.padding(top = 8.dp, bottom = 32.dp)
         )
         Button(
@@ -48,13 +48,5 @@ fun LanguageScreen(navController: NavController) {
             onClick = { select("fa") },
             modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
         ) { Text("فارسی") }
-        OutlinedButton(
-            onClick = { select("ru") },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-        ) { Text("Русский") }
-        OutlinedButton(
-            onClick = { select("zh") },
-            modifier = Modifier.fillMaxWidth().padding(top = 12.dp)
-        ) { Text("简体中文") }
     }
 }

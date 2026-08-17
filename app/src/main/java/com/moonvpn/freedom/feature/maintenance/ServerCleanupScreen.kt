@@ -12,11 +12,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.repository.ServerRepository
@@ -33,6 +36,7 @@ fun ServerCleanupScreen(onBack: () -> Unit) {
     val server = ServerRepository.getServer()
     val service = remember { ServerCleanupService() }
     val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
     var understood by remember { mutableStateOf(false) }
     var phrase by remember { mutableStateOf("") }
     var confirmDialog by remember { mutableStateOf(false) }
@@ -63,6 +67,15 @@ fun ServerCleanupScreen(onBack: () -> Unit) {
         }
         Text(localText("برای تأیید دقیقاً بنویسید:", "Type exactly to confirm:", "Введите для подтверждения:", "请输入以下内容确认："))
         Text(service.confirmationPhrase(server), style = MaterialTheme.typography.titleMedium)
+        OutlinedButton(
+            onClick = {
+                clipboard.setText(AnnotatedString(service.confirmationPhrase(server)))
+                phrase = service.confirmationPhrase(server)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText("کپی متن تأیید", "Copy confirmation text", "Копировать текст подтверждения", "复制确认文本"))
+        }
         OutlinedTextField(phrase, { phrase = it }, modifier = Modifier.fillMaxWidth(), singleLine = true)
         androidx.compose.foundation.layout.Row {
             Checkbox(understood, { understood = it })

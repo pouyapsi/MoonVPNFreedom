@@ -8,6 +8,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.localization.LanguageManager
 import androidx.navigation.NavController
 import com.moonvpn.freedom.navigation.Routes
@@ -22,7 +23,9 @@ fun SplashScreen(
         delay(1200)
 
         val destination =
-            if (LanguageManager.selectedLanguage(context) == null) {
+            if (LicenseRepository.isPlus()) {
+                Routes.PlusDashboard
+            } else if (LanguageManager.selectedLanguage(context) == null) {
                 Routes.Language
             } else {
                 Routes.Welcome

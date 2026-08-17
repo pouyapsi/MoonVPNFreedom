@@ -1,0 +1,232 @@
+package com.moonvpn.freedom.feature.server
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import com.moonvpn.freedom.data.repository.ServerRepository
+import com.moonvpn.freedom.installer.PanelType
+import com.moonvpn.freedom.localization.localText
+import com.moonvpn.freedom.navigation.Routes
+import com.moonvpn.freedom.provisioning.PanelCapabilityMatrix
+import com.moonvpn.freedom.provisioning.SecurePortAllocator
+import com.moonvpn.freedom.provisioning.TunnelProtocol
+import com.moonvpn.freedom.ui.components.WizardBackButton
+import kotlinx.coroutines.launch
+
+@Composable
+fun ServerSettingsScreen(navController: NavController) {
+    val server = ServerRepository.getServer()
+    if (server == null || server.id.isBlank()) {
+        Text("Select a saved server first.")
+        return
+    }
+    val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val applyService = remember { ServerSettingsApplyService() }
+    var name by remember(server.id) { mutableStateOf(server.name) }
+    var domain by remember(server.id) { mutableStateOf(server.domain) }
+    var inboundRecords by remember(server.id) { mutableStateOf(server.installedInbounds.toSet()) }
+    var message by remember(server.id) { mutableStateOf<String?>(null) }
+    var applying by remember(server.id) { mutableStateOf(false) }
+    val panel = remember(server.panelName) {
+        runCatching { PanelType.valueOf(server.panelName) }.getOrNull()
+    }
+    val supported = remember(panel) {
+        panel?.let { PanelCapabilityMatrix.forPanel(it).protocols }
+            .orEmpty()
+            .filterNot { it == TunnelProtocol.WIREGUARD }
+    }
+
+    fun goBack() {
+        if (!navController.popBackStack()) {
+            navController.navigate(Routes.SavedServers) { launchSingleTop = true }
+        }
+    }
+    BackHandler { if (!applying) goBack() }
+
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        if (!applying) WizardBackButton(::goBack)
+        Text(
+            localText("تنظیمات سرور", "Server settings", "Настройки сервера", "服务器设置"),
+            style = MaterialTheme.typography.headlineSmall
+        )
+        Text(server.ip)
+        OutlinedTextField(
+            value = name,
+            onValueChange = { name = it; message = null },
+            label = { Text(localText("نام نمایشی", "Display name", "Имя", "显示名称")) },
+            modifier = Modifier.fillMaxWidth()
+        )
+        OutlinedTextField(
+            value = domain,
+            onValueChange = { domain = it.trim().lowercase(); message = null },
+            label = { Text(localText("دامنه جدید", "New domain", "Новый домен", "新域名")) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Text(
+            localText(
+                "ابتدا رکورد DNS دامنه جدید را به سرور اصلی یا در صورت فعال بودن Relay به سرور ریلی اشاره دهید. برنامه تغییر را واقعاً روی پنل اعمال می‌کند و فقط پس از تأیید HTTPS آن را در فهرست ذخیره می‌کند.",
+                "Point the new domain's DNS to the main server, or to Relay when Relay is active. The app applies the change on the panel and saves it only after HTTPS verification.",
+                "Направьте DNS нового домена на основной сервер или Relay. Изменение сохраняется только после применения и проверки HTTPS.",
+                "先将新域名 DNS 指向主服务器；启用中继时指向中继。应用会在面板实际应用并验证 HTTPS 后才保存。"
+            ),
+            color = MaterialTheme.colorScheme.secondary
+        )
+        if (server.panelUrl.isNotBlank()) {
+            Text(
+                server.panelUrl,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.clickable { uriHandler.openUri(server.panelUrl) }
+            )
+            OutlinedButton(
+                onClick = { uriHandler.openUri(server.panelUrl) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(localText("باز کردن پنل", "Open panel", "Открыть панель", "打开面板"))
+            }
+        }
+
+        if (supported.isNotEmpty()) {
+            Text(
+                localText("Inboundهای فعال", "Active inbounds", "Активные входящие", "活动入站"),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(localText(
+                "موارد جدیدی که انتخاب می‌کنید روی پنل فعال می‌شوند. برای ایمنی، این صفحه Inboundهای فعال قبلی را خودکار حذف نمی‌کند.",
+                "New selections are enabled on the panel. For safety, this screen does not automatically delete existing active inbounds.",
+                "Новые выбранные входящие включаются на панели. Активные входящие автоматически не удаляются.",
+                "新选择会在面板中启用。为安全起见，此页面不会自动删除现有活动入站。"
+            ))
+            supported.forEach { protocol ->
+                val existing = inboundRecords.firstOrNull {
+                    it.substringBefore(':') == protocol.name
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = existing != null,
+                        enabled = !applying && existing == null,
+                        onCheckedChange = { checked ->
+                            runCatching {
+                                when {
+                                    !checked -> inboundRecords.filterNot {
+                                        it.substringBefore(':') == protocol.name
+                                    }.toSet()
+                                    panel == PanelType.HIDDIFY -> inboundRecords + protocol.name
+                                    else -> {
+                                        val usedPorts = inboundRecords.mapNotNull {
+                                            it.substringAfter(':', "").toIntOrNull()
+                                        }.toSet()
+                                        val port = SecurePortAllocator.allocate(1, usedPorts).single()
+                                        inboundRecords + "${protocol.name}:$port"
+                                    }
+                                }
+                            }.onSuccess {
+                                inboundRecords = it
+                                message = null
+                            }.onFailure {
+                                message = it.message ?: "A secure port could not be allocated."
+                            }
+                        }
+                    )
+                    Column(Modifier.weight(1f)) {
+                        Text(protocol.title)
+                        existing?.substringAfter(':', "")?.takeIf(String::isNotBlank)?.let {
+                            Text("Port: $it")
+                        }
+                    }
+                }
+            }
+        }
+
+        message?.let {
+            Text(
+                it,
+                color = if (applying) MaterialTheme.colorScheme.primary
+                else MaterialTheme.colorScheme.secondary
+            )
+        }
+        Button(
+            onClick = {
+                if (domain.isBlank() || !DOMAIN_REGEX.matches(domain)) {
+                    message = localText(
+                        "دامنه معتبر نیست.", "Enter a valid domain.",
+                        "Введите корректный домен.", "请输入有效域名。"
+                    )
+                    return@Button
+                }
+                applying = true
+                message = localText(
+                    "در حال اعمال و بررسی تغییرات روی سرور…",
+                    "Applying and verifying changes on the server…",
+                    "Применение и проверка изменений на сервере…",
+                    "正在服务器上应用并验证更改…"
+                )
+                scope.launch {
+                    val requested = inboundRecords.mapNotNull { record ->
+                        runCatching {
+                            TunnelProtocol.valueOf(record.substringBefore(':'))
+                        }.getOrNull()
+                    }.toSet()
+                    val result = applyService.apply(server, domain, requested)
+                    if (result.success) {
+                        runCatching {
+                            ServerRepository.updateSavedServer(
+                                server.id, name, domain, result.installedInbounds
+                            )
+                        }.onSuccess {
+                            message = localText(
+                                "تغییرات روی سرور اعمال، بررسی و در فهرست ذخیره شد.",
+                                "Changes were applied on the server, verified and saved.",
+                                "Изменения применены, проверены и сохранены.",
+                                "更改已在服务器上应用、验证并保存。"
+                            )
+                        }.onFailure { message = it.message }
+                    } else {
+                        message = result.message
+                    }
+                    applying = false
+                }
+            },
+            enabled = !applying,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText(
+                if (applying) "در حال اعمال…" else "اعمال واقعی و ذخیره تنظیمات",
+                if (applying) "Applying…" else "Apply on server and save",
+                if (applying) "Применение…" else "Применить на сервере и сохранить",
+                if (applying) "正在应用…" else "应用到服务器并保存"
+            ))
+        }
+    }
+}
+
+private val DOMAIN_REGEX =
+    Regex("^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")

@@ -1,0 +1,107 @@
+{
+  "package": "MoonVPNFreedom Smart Path + Panel Automation V2 Overlay",
+  "generated": "2026-08-04",
+  "fileCount": 20,
+  "files": [
+    {
+      "path": "README_FA.md",
+      "bytes": 3868,
+      "sha256": "e1a0a193e55e4a215838ce726914dab1d822842d12aa55e82aa09b69bb2208b3"
+    },
+    {
+      "path": "VALIDATION_REPORT_FA.md",
+      "bytes": 2479,
+      "sha256": "50bb86a780cb1ac848db60ccd6f75018a537a241d6aa754be0df0bb584269f20"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/automation/panelv2/OfficialPanelCommandCatalog.kt",
+      "bytes": 11382,
+      "sha256": "6b62a8e791c88626683666fe8a602db9e160c359f1798d3522c1c5d55691bfc6"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/automation/panelv2/PanelAutomationCoordinator.kt",
+      "bytes": 7803,
+      "sha256": "d205c59f62355c690958ff8e156694ea01edf424604005ff55f9a38fc853b3bc"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/automation/panelv2/PanelAutomationModels.kt",
+      "bytes": 979,
+      "sha256": "e04c36d282163d01b99a070e69be4c62331d470783dada55003ccd56592f2d04"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/engine/SmartPathOptimizationEngine.kt",
+      "bytes": 11426,
+      "sha256": "4098f9ae2d14dafd493f0e7c29382dcdb4dd12cd0b0e7eecfd11573cf19b4e14"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/model/PathOptimizationModels.kt",
+      "bytes": 6426,
+      "sha256": "8c5658d6d3d4c6edb95ad834e8a8c7ee601dd3707ab22b79c464775857be7b9a"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/model/ServerConnections.kt",
+      "bytes": 914,
+      "sha256": "ad425d69012cabdeda23b31fd86a7ae88b1c53d3bcb92280df7a7815bc978464"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/panel/PanelPathOptimizer.kt",
+      "bytes": 1367,
+      "sha256": "c081edc676add3ea47b084349732038b726a4660a75ce4fdbb5b22a53b32f254"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/panel/PanelPathOptimizerRegistry.kt",
+      "bytes": 379,
+      "sha256": "cf8279960ee34fdcb50932524b1a123e16e6a03a630dd3a2a346dcdd33df4672"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/panel/PasarguardPathOptimizer.kt",
+      "bytes": 14270,
+      "sha256": "c5cd19708852ad75bd8d4a7be07b716ffea030dd62cd5fb80cc74df359a66be4"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/probe/ServiceEndpointDiscovery.kt",
+      "bytes": 3279,
+      "sha256": "fc18e4f8a14ddaf3bc378d9d6c938b1a5506f8766bcdd090799ed5d7c691c67b"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/probe/TcpPathProbe.kt",
+      "bytes": 4509,
+      "sha256": "6b351bf5b81202f8276b3fb4ee7f9da3a7420f54d051c337fbd820867fcfd734"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/tuning/KernelTuningManager.kt",
+      "bytes": 8335,
+      "sha256": "4e3265d9ce537b1b82d963689b60954932a8733ec931c39c81928871bbe3ec9e"
+    },
+    {
+      "path": "app/src/main/java/com/moonvpn/freedom/feature/pathoptimizer/ui/PathOptimizationScreen.kt",
+      "bytes": 7575,
+      "sha256": "e1021bea92afcc8ce6a69984b56a16331491bfcee0a6b380ef3275f2068e7f76"
+    },
+    {
+      "path": "app/src/test/java/com/moonvpn/freedom/feature/pathoptimizer/ProbeStatsTest.kt",
+      "bytes": 1086,
+      "sha256": "e7a83fef9eb8e58882074f796247ca5bf48828eb6e15f0ed6b5de130a3ca542b"
+    },
+    {
+      "path": "docs/PANEL_V2_STATUS_FA.md",
+      "bytes": 2079,
+      "sha256": "11b79e8cb72233f943da997595ac051438560a93208d3052ea3fb323bbf8e9da"
+    },
+    {
+      "path": "docs/SPEC-2-SMART-PATH-AND-PANEL-AUTOMATION.md",
+      "bytes": 4124,
+      "sha256": "eaee8d58e45e333e1d378883e9cb9ba9140df88418a5cd9bac01174d3db487f8"
+    },
+    {
+      "path": "install_overlay.ps1",
+      "bytes": 468,
+      "sha256": "a76aab29ea4aa8af91797bd580aa256a1921e10183b2a5446fae301f44ce2c1f"
+    },
+    {
+      "path": "install_overlay.py",
+      "bytes": 4647,
+      "sha256": "b0354841d6dd9dfdc33daf2038079a810c54b46f5ed9371e45bcd6bf0915c3f0"
+    }
+  ]
+}

@@ -11,6 +11,8 @@ data class ServerInfo(
     val sslEmail: String = "",
     val panelUsername: String = "",
     val panelPassword: String = "",
+    val marzbanTelegramChatId: String = "",
+    val marzbanTelegramBotToken: String = "",
 
     val hasRelay: Boolean = false,
     val relayIp: String = "",

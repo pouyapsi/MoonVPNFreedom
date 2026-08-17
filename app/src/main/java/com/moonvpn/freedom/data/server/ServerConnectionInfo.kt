@@ -8,5 +8,7 @@ data class ServerConnectionInfo(
     val domain: String? = null,
     val email: String? = null,
     val panelUsername: String? = null,
-    val panelPassword: String? = null
+    val panelPassword: String? = null,
+    val marzbanTelegramChatId: String? = null,
+    val marzbanTelegramBotToken: String? = null
 )

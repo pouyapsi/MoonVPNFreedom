@@ -1,7 +1,7 @@
 package com.moonvpn.freedom.data.model
 
 object Constants {
-    const val BACKEND_BASE_URL = "https://moonvpnmanager.digshop.org"
+    const val BACKEND_BASE_URL = "https://moonvpnmanager.digshop.org:8443"
     const val SUPPORT_EMAIL = "moonvpnmanager@outlook.com"
 
     const val PLUS_PRICE_TON = 4.0

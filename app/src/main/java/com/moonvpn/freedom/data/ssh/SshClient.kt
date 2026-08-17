@@ -1,7 +1,6 @@
 package com.moonvpn.freedom.data.ssh
 
 import com.moonvpn.freedom.data.model.ServerInfo
-import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -14,13 +13,13 @@ class SshClient {
     ): SshConnectionResult = withContext(Dispatchers.IO) {
         var session: Session? = null
         try {
-            session = JSch().getSession(server.sshUsername, server.ip, server.sshPort).apply {
-                setPassword(server.sshPassword)
-                setConfig("StrictHostKeyChecking", "no")
-                timeout = CONNECTION_TIMEOUT_MILLIS
-                serverAliveInterval = 5_000
-            }
-            session.connect(CONNECTION_TIMEOUT_MILLIS)
+            session = SshSessionPool.getOrConnect(
+                username = server.sshUsername,
+                password = server.sshPassword,
+                host = server.ip,
+                port = server.sshPort,
+                timeoutMillis = CONNECTION_TIMEOUT_MILLIS
+            )
             SshConnectionResult(
                 success = session.isConnected,
                 message = if (session.isConnected) {
@@ -32,17 +31,18 @@ class SshClient {
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Throwable) {
+            SshSessionPool.invalidate(session)
             SshConnectionResult(
                 success = false,
                 message = friendlyConnectionError(error)
             )
         } finally {
-            runCatching { session?.disconnect() }
+            // Keep the successful SSH session warm for the next setup steps.
         }
     }
 
     private companion object {
-        const val CONNECTION_TIMEOUT_MILLIS = 25_000
+        const val CONNECTION_TIMEOUT_MILLIS = 45_000
     }
 
     private fun friendlyConnectionError(error: Throwable): String {
@@ -53,6 +53,9 @@ class SshClient {
             raw.contains("socket is not established", ignoreCase = true) ||
                 raw.contains("timeout", ignoreCase = true) ->
                 "The SSH port did not answer in time. Check the address, port, firewall or mobile network and retry."
+            raw.contains("EC AlgorithmParameters", ignoreCase = true) ||
+                raw.contains("NoSuchAlgorithmException", ignoreCase = true) ->
+                "The server offered an SSH algorithm that this Android runtime could not use. Retry with RSA-compatible SSH, or update the server SSH host keys."
             raw.contains("Connection refused", ignoreCase = true) ->
                 "The server refused the connection. Confirm that the SSH service and port are active."
             raw.isNotBlank() -> raw

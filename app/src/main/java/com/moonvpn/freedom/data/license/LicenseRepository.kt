@@ -46,7 +46,11 @@ object LicenseRepository {
         return LicenseStatus.PLUS_ACTIVE
     }
 
-    fun setFree() {
+    fun setFree(forceDowngrade: Boolean = false) {
+        // Choosing the Free installation path is not the same thing as
+        // cancelling an already active Plus account. Account entitlement is
+        // changed only by an authenticated account response or logout.
+        if (!forceDowngrade && isPlus()) return
         state = LicenseState(
             plan = PlanType.FREE,
             active = true

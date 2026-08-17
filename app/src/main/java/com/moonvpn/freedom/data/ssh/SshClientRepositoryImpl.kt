@@ -1,6 +1,5 @@
 package com.moonvpn.freedom.data.ssh
 
-import com.jcraft.jsch.JSch
 import com.jcraft.jsch.Session
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import kotlinx.coroutines.Dispatchers
@@ -12,22 +11,23 @@ class SshClientRepositoryImpl : SshClientRepository {
     ): SshConnectionResult = withContext(Dispatchers.IO) {
         var session: Session? = null
         try {
-            session = JSch().getSession(server.username, server.host, server.port).apply {
-                setPassword(server.password)
-                setConfig("StrictHostKeyChecking", "no")
-                serverAliveInterval = 5_000
-                serverAliveCountMax = 3
-                connect(CONNECTION_TIMEOUT_MILLIS)
-            }
+            session = SshSessionPool.getOrConnect(
+                username = server.username,
+                password = server.password,
+                host = server.host,
+                port = server.port,
+                timeoutMillis = CONNECTION_TIMEOUT_MILLIS
+            )
             SshConnectionResult(true, "SSH authentication successful.")
         } catch (error: Exception) {
+            SshSessionPool.invalidate(session)
             SshConnectionResult(false, error.message ?: "SSH connection failed.")
         } finally {
-            runCatching { session?.disconnect() }
+            // Keep the successful SSH session warm for later installation steps.
         }
     }
 
     private companion object {
-        const val CONNECTION_TIMEOUT_MILLIS = 25_000
+        const val CONNECTION_TIMEOUT_MILLIS = 45_000
     }
 }

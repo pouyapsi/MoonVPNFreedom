@@ -29,6 +29,14 @@ class MarzbanPostInstallPlanTest {
         assertFalse(commands.contains("owner@example.com"))
         assertTrue(commands.contains("base64 -d"))
         assertTrue(plan.importAdminCommand.contains("trap cleanup"))
+        assertTrue(plan.issueCertificateCommand.contains("--webroot /var/www/moonvpn-acme"))
+        assertTrue(plan.issueCertificateCommand.contains("--install-cert --ecc"))
+        assertTrue(plan.issueCertificateCommand.contains("acme_fullchain"))
+        assertTrue(plan.issueCertificateCommand.contains("missing_packages"))
+        assertTrue(plan.issueCertificateCommand.contains("Acquire::Retries=3"))
+        assertTrue(plan.verifyCommand.contains("/dashboard/"))
+        assertTrue(plan.verifyCommand.contains("--resolve"))
+        assertFalse(plan.verifyCommand.contains(":8000"))
     }
 
     @Test(expected = IllegalArgumentException::class)

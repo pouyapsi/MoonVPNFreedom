@@ -7,7 +7,7 @@ import org.junit.Test
 class PanelPublicUrlTest {
     @Test
     fun buildsKnownPanelPaths() {
-        assertEquals("https://vpn.example.com/moon/", PanelType.MARZBAN.publicUrl("vpn.example.com"))
+        assertEquals("https://vpn.example.com/dashboard/", PanelType.MARZBAN.publicUrl("vpn.example.com"))
         assertEquals(
             "https://vpn.example.com/pasarguard/",
             PanelType.PASARGUARD.publicUrl("https://vpn.example.com/")

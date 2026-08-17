@@ -218,7 +218,7 @@ fun DashboardScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Order a clean non-Iranian VPS ($20 USDT / TON) with 4-hour delivery.",
+                    text = "Order a clean non-Iranian VPS at the current provider price plus a 30% service fee, paid with GRAM (Toncoin).",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )
@@ -279,7 +279,7 @@ fun DashboardScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = "Unlock multi-protocol engine, relay routes, and auto-optimization using TON Payment.",
+                        text = "Unlock multi-protocol engine, relay routes, and auto-optimization using GRAM (Toncoin) payment.",
                         fontSize = 12.sp,
                         color = Color.Gray
                     )

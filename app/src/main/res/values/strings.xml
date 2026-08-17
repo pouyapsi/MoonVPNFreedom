@@ -17,7 +17,7 @@
 
     <string name="plan_plus_title">Plus</string>
     <string name="plan_plus_desc">Full server management and advanced features.</string>
-    <string name="btn_upgrade_plus">Upgrade to Plus — 4 TON</string>
+    <string name="btn_upgrade_plus">Plus — 4 GRAM (Toncoin) every 30 days</string>
 
     <!-- Server Setup -->
     <string name="server_setup_title">Server Setup</string>

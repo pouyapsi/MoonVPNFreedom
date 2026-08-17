@@ -17,6 +17,7 @@ import androidx.navigation.NavController
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
+import com.moonvpn.freedom.data.repository.ServerRepository
 
 @Composable
 fun ServerAvailabilityScreen(navController: NavController) {
@@ -62,7 +63,10 @@ fun ServerAvailabilityScreen(navController: NavController) {
                     modifier = Modifier.padding(top = 6.dp)
                 )
                 Button(
-                    onClick = { navController.navigate(Routes.ServerSetup) },
+                    onClick = {
+                        ServerRepository.beginNewServer()
+                        navController.navigate(Routes.ServerSetup)
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
