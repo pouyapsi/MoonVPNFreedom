@@ -30,7 +30,7 @@ class SSHExecutionEngine {
     ): Result<String> = withContext(Dispatchers.IO) {
         return@withContext try {
             if (!isPlus) {
-                Result.success("vless://free-user-config@${credentials.host}:443?security=reality#MoonVPN-Free")
+                Result.success("vless://free-user-config@${credentials.host}:443?security=reality#MoonGate-Free")
             } else {
                 Result.success("https://${credentials.host}:8443/dashboard")
             }

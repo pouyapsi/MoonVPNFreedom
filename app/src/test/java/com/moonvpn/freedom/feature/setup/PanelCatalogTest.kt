@@ -16,7 +16,11 @@ class PanelCatalogTest {
     }
 
     @Test
-    fun freshInstallOffersAtLeastSixPanels() {
-        assertTrue(PanelCatalog.entries.size >= 6)
+    fun initialReleaseOffersOnlyThreePanelsAndDefersHiddify() {
+        assertEquals(
+            setOf(PanelType.MARZBAN, PanelType.PASARGUARD, PanelType.THREE_X_UI),
+            PanelCatalog.activeEntries.map { it.panel }.toSet()
+        )
+        assertTrue(PanelCatalog.futureEntries.any { it.panel == PanelType.HIDDIFY })
     }
 }

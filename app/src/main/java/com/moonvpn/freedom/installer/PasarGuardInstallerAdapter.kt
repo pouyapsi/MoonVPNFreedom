@@ -1,7 +1,9 @@
 package com.moonvpn.freedom.installer
 
 import com.moonvpn.freedom.data.network.SshCommandExecutor
+import com.moonvpn.freedom.data.network.SshCommandResult
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.installer.panels.pasarguard.PasarGuardMigrationRecovery
 import com.moonvpn.freedom.provisioning.InboundChoice
 import com.moonvpn.freedom.provisioning.TunnelProtocol
 import com.moonvpn.freedom.provisioning.SecurePortAllocator
@@ -120,6 +122,15 @@ class PasarGuardInstallerAdapter(
             server = server,
             command = """
                 set -eu
+                install -d -m 755 /run/lock
+                exec 8>/run/lock/moonvpn-pasarguard-install.lock
+                if ! flock -n 8; then
+                  printf 'Another PasarGuard install/resume is still running; waiting for its protected database migration to finish.\n' >&2
+                  flock -w 600 8 || {
+                    printf 'The previous PasarGuard workflow did not release its lock within 10 minutes.\n' >&2
+                    exit 75
+                  }
+                fi
                 moon_stage="initialization"
                 trap 'moon_code=${'$'}?; printf "MoonVPN stage %s failed (exit %s, line %s).\n" \
                   "${'$'}moon_stage" "${'$'}moon_code" "${'$'}LINENO" >&2' ERR
@@ -134,54 +145,7 @@ class PasarGuardInstallerAdapter(
                 export MOON_PG_PASSWORD="${'$'}owner_password"
                 export MOON_PG_INBOUND_SPEC="${'$'}inbound_spec"
 
-                repair_interrupted_sqlite_migration() {
-                  db=/var/lib/pasarguard/db.sqlite3
-                  [ -s "${'$'}db" ] || return 0
-                  python3 - <<'PY_SQLITE_REPAIR'
-                import datetime, os, re, shutil, sqlite3
-
-                db = "/var/lib/pasarguard/db.sqlite3"
-                connection = sqlite3.connect(db, timeout=30)
-                integrity = connection.execute("pragma integrity_check").fetchone()[0]
-                if integrity != "ok":
-                    raise RuntimeError("PasarGuard SQLite integrity check failed: " + integrity)
-                tables = {row[0] for row in connection.execute(
-                    "select name from sqlite_master where type='table'")}
-                prefix = "_alembic_tmp_"
-                temporary = sorted(name for name in tables if name.startswith(prefix))
-                if not temporary:
-                    connection.close()
-                    raise SystemExit(0)
-                for name in temporary:
-                    if not re.fullmatch(r"_alembic_tmp_[A-Za-z0-9_]+", name):
-                        raise RuntimeError("Unsafe temporary migration table name: " + name)
-                    original = name[len(prefix):]
-                    if original not in tables:
-                        raise RuntimeError(
-                            "Interrupted migration needs manual recovery; original table is missing: " + original)
-                connection.execute("pragma wal_checkpoint(full)")
-                connection.close()
-
-                os.makedirs("/var/backups/moonvpn", mode=0o700, exist_ok=True)
-                stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                backup = f"/var/backups/moonvpn/pasarguard-db-before-migration-repair-{stamp}.sqlite3"
-                shutil.copy2(db, backup)
-                os.chmod(backup, 0o600)
-
-                connection = sqlite3.connect(db, timeout=30)
-                connection.execute("pragma foreign_keys=off")
-                for name in temporary:
-                    connection.execute(f'DROP TABLE "{name}"')
-                connection.commit()
-                repaired = connection.execute("pragma integrity_check").fetchone()[0]
-                connection.close()
-                if repaired != "ok":
-                    shutil.copy2(backup, db)
-                    raise RuntimeError("SQLite repair verification failed; protected backup was restored")
-                print("MoonVPN recovered interrupted Alembic tables: " + ", ".join(temporary))
-                print("Protected database backup: " + backup)
-                PY_SQLITE_REPAIR
-                }
+                ${PasarGuardMigrationRecovery.shellFunction.prependIndent("                ")}
 
                 moon_stage="panel installation"
                 if [ ! -s /opt/pasarguard/docker-compose.yml ] || [ ! -s /opt/pasarguard/.env ]; then
@@ -233,7 +197,9 @@ class PasarGuardInstallerAdapter(
                 cd /opt/pasarguard
                 docker compose up -d
                 moon_stage="panel health check"
-                for n in ${'$'}(seq 1 60); do
+                # A fresh database may restart the container several times
+                # while Alembic finishes. Treat that as pending, not failure.
+                for n in ${'$'}(seq 1 180); do
                   curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1 && break
                   sleep 2
                 done
@@ -456,7 +422,17 @@ class PasarGuardInstallerAdapter(
                 install -d -m 700 "${'$'}cert_dir"
                 if [ ! -s "${'$'}cert_dir/${'$'}domain.fullchain.pem" ] || \
                    [ ! -s "${'$'}cert_dir/${'$'}domain.key" ]; then
-                  /root/.acme.sh/acme.sh --issue --server letsencrypt --standalone -d "${'$'}domain"
+                  if issue_output=$(/root/.acme.sh/acme.sh --issue \
+                    --server letsencrypt --standalone -d "${'$'}domain" 2>&1); then
+                    issue_status=0
+                  else
+                    issue_status=${'$'}?
+                  fi
+                  # acme.sh uses status 2 when an existing order/certificate can still be installed.
+                  if [ "${'$'}issue_status" -ne 0 ] && [ "${'$'}issue_status" -ne 2 ]; then
+                    printf '%s\n' "${'$'}issue_output" >&2
+                    exit "${'$'}issue_status"
+                  fi
                   /root/.acme.sh/acme.sh --install-cert -d "${'$'}domain" \
                     --fullchain-file "${'$'}cert_dir/${'$'}domain.fullchain.pem" \
                     --key-file "${'$'}cert_dir/${'$'}domain.key" \
@@ -881,7 +857,7 @@ class PasarGuardInstallerAdapter(
             } else {
                 "PasarGuard installation or owner configuration failed."
             },
-            result.error ?: result.stderr,
+            failureDetails(result),
             panelUrl = "https://$domain/pasarguard/".takeIf { result.success },
             deliveryEvidence = if (result.success && hasDeliveryEvidence && selectionWasFullyProvisioned) {
                 PanelDeliveryEvidence(
@@ -902,25 +878,48 @@ class PasarGuardInstallerAdapter(
         val result = executor.executeDetailedAsRoot(
             server,
             """
-                set -eu
+                set -Eeuo pipefail
+                moon_stage="verification initialization"
+                trap 'moon_code=${'$'}?; printf "MoonVPN verification stage %s failed (exit %s, line %s).\n" \
+                  "${'$'}moon_stage" "${'$'}moon_code" "${'$'}LINENO" >&2' ERR
                 IFS= read -r domain
                 IFS= read -r owner_username
                 IFS= read -r owner_password
                 export MOON_PG_DOMAIN="${'$'}domain"
                 export MOON_PG_OWNER="${'$'}owner_username"
                 export MOON_PG_PASSWORD="${'$'}owner_password"
+                moon_stage="panel and database readiness"
                 test -f /opt/pasarguard/.env
                 test -f /var/lib/pasarguard/db.sqlite3
+                for attempt in ${'$'}(seq 1 150); do
+                  if docker inspect -f '{{.State.Running}}' pasarguard-pasarguard-1 2>/dev/null | \
+                    grep -qx true && curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1; then
+                    break
+                  fi
+                  sleep 2
+                done
                 docker inspect -f '{{.State.Running}}' pasarguard-pasarguard-1 | grep -qx true
                 curl -fsS http://127.0.0.1:8100/ >/dev/null
+                moon_stage="certificate and reverse proxy readiness"
                 test -s "/var/lib/pasarguard/certs/${'$'}domain.fullchain.pem"
                 test -s "/var/lib/pasarguard/certs/${'$'}domain.key"
                 nginx -t
                 systemctl is-active --quiet nginx
                 ss -lnt | grep -Eq ':80[[:space:]]'
                 ss -lnt | grep -Eq ':443[[:space:]]'
-                curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
-                  "https://${'$'}domain/pasarguard/" >/dev/null
+                public_ready=0
+                for attempt in ${'$'}(seq 1 30); do
+                  if curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
+                    "https://${'$'}domain/pasarguard/" >/dev/null 2>&1; then
+                    public_ready=1
+                    break
+                  fi
+                  sleep 2
+                done
+                [ "${'$'}public_ready" -eq 1 ] || {
+                  curl -fsS --max-time 20 --resolve "${'$'}domain:443:127.0.0.1" \
+                    "https://${'$'}domain/pasarguard/" >/dev/null
+                }
                 test -s /var/lib/moonvpn/pasarguard-provisioning.json
 
                 # A Node can temporarily lose its Core process after a mobile
@@ -928,6 +927,7 @@ class PasarGuardInstallerAdapter(
                 # must therefore be self-healing: when a saved listener is
                 # missing, re-submit the existing Core config, restart only the
                 # affected local Node service, and wait for its listeners.
+                moon_stage="saved inbound listener validation"
                 if ! python3 - <<'PY_LISTENERS'
                 import json, re, sqlite3, subprocess
                 state = json.load(open(
@@ -1066,6 +1066,7 @@ class PasarGuardInstallerAdapter(
                     printf 'Core API reload was unavailable; validating the restarted Node with its saved config.\n' >&2
                   fi
 
+                  moon_stage="Core and Node listener recovery"
                   python3 - <<'PY_WAIT'
                 import json, re, subprocess, time
                 state = json.load(open(
@@ -1094,6 +1095,7 @@ class PasarGuardInstallerAdapter(
                         ", ".join(missing))
                 PY_WAIT
                 fi
+                moon_stage="final delivery evidence validation"
                 python3 - <<'PY'
                 import json, re, sqlite3, subprocess
 
@@ -1157,7 +1159,7 @@ class PasarGuardInstallerAdapter(
                 print("MOON_DELIVERY_EVIDENCE=host,subscription,endpoint,user_deleted")
                 PY
             """.trimIndent(),
-            timeoutSeconds = 240,
+            timeoutSeconds = 600,
             standardInput = "$domain\n$owner\n$password\n"
         )
         val inbounds = parseProvisionedInbounds(result.stdout)
@@ -1168,7 +1170,7 @@ class PasarGuardInstallerAdapter(
             result.success,
             if (result.success) "PasarGuard panel, database, owner and public HTTPS proxy were verified."
             else "PasarGuard verification failed.",
-            result.error ?: result.stderr,
+            failureDetails(result),
             panelUrl = server.domain?.let { "https://${it.trim().lowercase()}/pasarguard/" }
                 .takeIf { result.success },
             deliveryEvidence = if (result.success && hasEvidence && inbounds.isNotEmpty()) {
@@ -1197,6 +1199,12 @@ class PasarGuardInstallerAdapter(
             }
             .distinct()
             .toList()
+
+    private fun failureDetails(result: SshCommandResult): String =
+        listOfNotNull(
+            result.stderr.ifBlank { null },
+            result.error?.takeIf(String::isNotBlank)
+        ).distinct().joinToString("\n")
 
     override suspend fun rollback(
         server: ServerConnectionInfo,

@@ -37,7 +37,7 @@ fun PlusPaymentScreen(
     ) {
 
         Text(
-            text = "Moon VPN Freedom Plus"
+            text = "MoonGate Plus"
         )
 
         Text(

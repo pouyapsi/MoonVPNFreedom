@@ -7,7 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import com.moonvpn.freedom.navigation.Navigation
-import com.moonvpn.freedom.ui.theme.MoonVPNFreedomTheme
+import com.moonvpn.freedom.ui.theme.MoonGateTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -28,7 +28,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            MoonVPNFreedomTheme {
+            MoonGateTheme {
                 Navigation()
             }
         }

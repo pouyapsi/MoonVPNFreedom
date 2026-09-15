@@ -1,0 +1,11 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import BuyView from '../views/BuyView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout locale="fa" slug="buy" title={t.buy.title} description={t.buy.description}>
+  <BuyView locale="fa" />
+</BaseLayout>

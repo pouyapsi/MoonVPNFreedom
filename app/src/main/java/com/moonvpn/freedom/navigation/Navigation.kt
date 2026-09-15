@@ -6,7 +6,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.moonvpn.freedom.feature.language.LanguageScreen
-import com.moonvpn.freedom.feature.plan.PlanScreen
 import com.moonvpn.freedom.feature.relay.RelayScreen
 import com.moonvpn.freedom.feature.server.ServerAvailabilityScreen
 import com.moonvpn.freedom.feature.splash.SplashScreen
@@ -15,6 +14,7 @@ import com.moonvpn.freedom.ui.screens.ServerSetupScreen
 import com.moonvpn.freedom.feature.relay.RelayChoiceScreen
 import com.moonvpn.freedom.feature.testing.ConnectionCheckScreen
 import com.moonvpn.freedom.feature.billing.PlusBenefitsScreen
+import com.moonvpn.freedom.feature.billing.PlusAccessGate
 import com.moonvpn.freedom.feature.billing.PlusPaymentRoute
 import com.moonvpn.freedom.feature.auth.AccountLoginScreen
 import com.moonvpn.freedom.feature.setup.MigrationSelectionScreen
@@ -33,7 +33,9 @@ import com.moonvpn.freedom.feature.testing.ConfigurationCheckScreen
 import com.moonvpn.freedom.feature.plus.PlusDashboardScreen
 import com.moonvpn.freedom.feature.swap.SwapManagementScreen
 import com.moonvpn.freedom.feature.terminal.ServerTerminalScreen
-import com.moonvpn.freedom.data.license.LicenseRepository
+import com.moonvpn.freedom.feature.mirza.mirzaSetupRoute
+import com.moonvpn.freedom.feature.vpn.AutomaticVpnScreen
+import com.moonvpn.freedom.feature.vpn.SmartVpnScreen
 
 object Routes {
 
@@ -65,6 +67,8 @@ object Routes {
     const val SavedServers = "saved_servers"
     const val ServerSettings = "server_settings"
     const val ConfigurationCheck = "configuration_check"
+    const val AutomaticVpn = "automatic_vpn"
+    const val SmartVpn = "smart_vpn"
     const val PlusDashboard = "plus_dashboard"
     const val SwapManagement = "swap_management"
     const val ServerTerminal = "server_terminal"
@@ -93,7 +97,7 @@ fun Navigation(
         }
 
         composable(Routes.Plan) {
-            PlanScreen(navController)
+            PlusDashboardScreen(navController)
         }
 
         composable(Routes.PlusBenefits) {
@@ -122,7 +126,7 @@ fun Navigation(
             PlusPaymentRoute(
                 onActivated = {
                     navController.navigate(Routes.PlusDashboard) {
-                        popUpTo(Routes.Plan)
+                        popUpTo(Routes.PlusBenefits) { inclusive = true }
                     }
                 }
             )
@@ -137,7 +141,7 @@ fun Navigation(
         }
 
         composable(Routes.Relay) {
-            RelayScreen(navController)
+            PlusAccessGate(navController, "Relay") { RelayScreen(navController) }
         }
         composable(Routes.ConnectionCheck) {
             ConnectionCheckScreen(navController)
@@ -156,15 +160,21 @@ fun Navigation(
         }
 
         composable(Routes.InboundSelection) {
-            InboundSelectionScreen(navController)
+            PlusAccessGate(navController, "انتخاب Inbound") {
+                InboundSelectionScreen(navController)
+            }
         }
 
         composable(Routes.MigrationSelection) {
-            MigrationSelectionScreen(navController)
+            PlusAccessGate(navController, "مهاجرت پنل") {
+                MigrationSelectionScreen(navController)
+            }
         }
 
         composable(Routes.BackupUpload) {
-            BackupUploadScreen(navController)
+            PlusAccessGate(navController, "مهاجرت و بازیابی Backup") {
+                BackupUploadScreen(navController)
+            }
         }
 
         composable(Routes.SetupReview) {
@@ -178,14 +188,10 @@ fun Navigation(
         composable(Routes.DeliveryReport) {
             DeliveryReportScreen(
                 onBack = navController::popBackStack,
+                onUpgrade = { navController.navigate(Routes.PlusBenefits) },
                 onFinished = {
-                    val destination = if (LicenseRepository.isPlus()) {
-                        Routes.SavedServers
-                    } else {
-                        Routes.Plan
-                    }
-                    navController.navigate(destination) {
-                        popUpTo(Routes.Plan) { inclusive = true }
+                    navController.navigate(Routes.PlusDashboard) {
+                        popUpTo(Routes.ServerAvailability) { inclusive = true }
                         launchSingleTop = true
                     }
                 }
@@ -199,25 +205,48 @@ fun Navigation(
             )
         }
         composable(Routes.ServerCleanup) {
-            ServerCleanupScreen(onBack = navController::popBackStack)
+            PlusAccessGate(navController, "پاک‌سازی برنامه‌های سرور") {
+                ServerCleanupScreen(onBack = navController::popBackStack)
+            }
         }
         composable(Routes.SavedServers) {
-            SavedServersScreen(navController)
+            PlusAccessGate(navController, "مدیریت سرورهای ذخیره‌شده") {
+                SavedServersScreen(navController)
+            }
         }
         composable(Routes.ServerSettings) {
-            ServerSettingsScreen(navController)
+            PlusAccessGate(navController, "تنظیمات سرور، دامنه و Inbound") {
+                ServerSettingsScreen(navController)
+            }
         }
         composable(Routes.ConfigurationCheck) {
-            ConfigurationCheckScreen(navController)
+            PlusAccessGate(navController, "بررسی و بهینه‌سازی کانفیگ‌ها") {
+                ConfigurationCheckScreen(navController)
+            }
+        }
+        composable(Routes.AutomaticVpn) {
+            PlusAccessGate(navController, "VPN داخلی و انتخاب خودکار") {
+                AutomaticVpnScreen(navController)
+            }
+        }
+        composable(Routes.SmartVpn) {
+            PlusAccessGate(navController, "VPN هوشمند گوشی") {
+                SmartVpnScreen(navController)
+            }
         }
         composable(Routes.PlusDashboard) {
             PlusDashboardScreen(navController)
         }
+        mirzaSetupRoute(navController)
         composable(Routes.SwapManagement) {
-            SwapManagementScreen(navController)
+            PlusAccessGate(navController, "مدیریت Swap") {
+                SwapManagementScreen(navController)
+            }
         }
         composable(Routes.ServerTerminal) {
-            ServerTerminalScreen(navController)
+            PlusAccessGate(navController, "ترمینال سرور") {
+                ServerTerminalScreen(navController)
+            }
         }
     }
 }

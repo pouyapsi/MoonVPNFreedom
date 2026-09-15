@@ -1,0 +1,30 @@
+<!DOCTYPE html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found — MoonGate</title><meta name="description" content="The requested address does not exist on this site."><meta name="color-scheme" content="light"><meta name="theme-color" content="#ffffff"><link rel="canonical" href="https://moongate.digshop.org/en/404"><link rel="alternate" hreflang="fa-IR" href="https://moongate.digshop.org/404"><link rel="alternate" hreflang="en" href="https://moongate.digshop.org/en/404"><link rel="alternate" hreflang="x-default" href="https://moongate.digshop.org/404"><meta name="robots" content="noindex, follow"><link rel="icon" href="/app-icon.webp" type="image/webp"><link rel="apple-touch-icon" href="/app-icon.png"><link rel="preload" href="/fonts/Vazirmatn-Regular.woff2" as="font" type="font/woff2" crossorigin><meta property="og:type" content="website"><meta property="og:site_name" content="MoonGate"><meta property="og:title" content="Page not found — MoonGate"><meta property="og:description" content="The requested address does not exist on this site."><meta property="og:url" content="https://moongate.digshop.org/en/404"><meta property="og:locale" content="en_US"><meta name="twitter:card" content="summary"><link rel="stylesheet" href="/_astro/BaseLayout.BdQUmhEa.css"></head><body><a class="skip-link" href="#main">Skip to main content</a><header class="site-header" id="site-header" data-nav-open="false"><div class="shell site-header__inner"><a class="brand" href="/en"><img class="brand__mark" src="/app-icon.webp" alt="" width="256" height="256" loading="eager" decoding="async" style="width: 1.6em; height: 1.6em;" aria-hidden="true"><span class="brand__word">Moon<span>Gate</span></span></a><button class="nav-toggle" type="button" id="nav-toggle" aria-expanded="false" aria-controls="site-nav"><span aria-hidden="true">☰</span><span id="nav-toggle-label">Open menu</span></button><nav class="site-nav" id="site-nav" aria-label="Primary navigation"><ul class="site-nav__list"><li><a class="site-nav__link" href="/en/features">Features</a></li><li><a class="site-nav__link" href="/en/download">Download</a></li><li><a class="site-nav__link" href="/en/pricing">Pricing</a></li><li><a class="site-nav__link" href="/en/buy">Buy Plus</a></li><li><a class="site-nav__link" href="/en/account">Account</a></li><li><a class="site-nav__link" href="/en/docs">Docs &amp; FAQ</a></li></ul></nav><a class="lang-switch" href="/404" hreflang="fa-IR" lang="fa" aria-label="Switch page language to Persian" rel="alternate">فارسی</a></div></header><script data-open-label="Open menu" data-close-label="Close menu">
+  // Mobile navigation toggle. Kept inline and tiny so it costs no extra request.
+  (function () {
+    var script = document.currentScript;
+    var header = document.getElementById('site-header');
+    var toggle = document.getElementById('nav-toggle');
+    var label = document.getElementById('nav-toggle-label');
+    if (!header || !toggle || !script) return;
+
+    var openLabel = script.getAttribute('data-open-label') || '';
+    var closeLabel = script.getAttribute('data-close-label') || '';
+
+    function setOpen(open) {
+      header.setAttribute('data-nav-open', open ? 'true' : 'false');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (label) label.textContent = open ? closeLabel : openLabel;
+    }
+
+    toggle.addEventListener('click', function () {
+      setOpen(header.getAttribute('data-nav-open') !== 'true');
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && header.getAttribute('data-nav-open') === 'true') {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+  })();
+</script><main id="main"><section class="page-head"><div class="shell"><p class="hero__eyebrow">404</p><h1>This page does not exist</h1><p>Check the address, or use one of the links below.</p><div class="btn-row"><a class="btn btn--primary" href="/en">Back to home</a></div></div></section><section class="section section--tight"><div class="shell"><ul class="chips"><li><a class="chip" href="/en/features">Features</a></li><li><a class="chip" href="/en/download">Download</a></li><li><a class="chip" href="/en/pricing">Pricing</a></li><li><a class="chip" href="/en/buy">Buy Plus</a></li><li><a class="chip" href="/en/account">Account</a></li><li><a class="chip" href="/en/docs">Docs &amp; FAQ</a></li></ul></div></section></main><footer class="site-footer"><div class="shell"><nav class="site-footer__grid" aria-label="Footer navigation"><div><h2>Product</h2><ul><li><a href="/en">Home</a></li><li><a href="/en/features">Features</a></li><li><a href="/en/download">Download</a></li><li><a href="/en/pricing">Pricing</a></li><li><a href="/en/buy">Buy Plus</a></li><li><a href="/en/account">Account</a></li></ul></div><div><h2>Support</h2><ul><li><a href="/en/docs">Docs &amp; FAQ</a></li><li><a href="/en/status">Service status</a></li><li><a href="/en/contact">Contact &amp; support</a></li></ul></div><div><h2>Legal</h2><ul><li><a href="/en/privacy">Privacy</a></li><li><a href="/en/terms">Terms</a></li></ul></div><div><h2>Support email</h2><ul><li><a class="mono-wrap" href="mailto:moonvpnmanager@outlook.com">moonvpnmanager@outlook.com</a></li></ul></div></nav><div class="site-footer__legal"><p>MoonGate is a server management tool. It does not provide a VPN service, and using your servers remains your responsibility.</p><p>© 2026 MoonGate. All rights reserved.</p></div></div></footer></body></html>

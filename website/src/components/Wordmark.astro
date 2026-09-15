@@ -1,0 +1,25 @@
+---
+/**
+ * MoonGate mark. Uses the same app icon asset as the Android launcher so the
+ * website, app and browser tab share one visual identity.
+ */
+interface Props {
+  /** Rendered size in `em`, relative to the surrounding font size. */
+  size?: number;
+  class?: string;
+}
+
+const { size = 1.6, class: className } = Astro.props;
+---
+
+<img
+  class={className}
+  src="/app-icon.webp"
+  alt=""
+  width="256"
+  height="256"
+  loading="eager"
+  decoding="async"
+  style={`width: ${size}em; height: ${size}em;`}
+  aria-hidden="true"
+/>

@@ -404,7 +404,7 @@ fun BuyVpsScreen(
                     Notes: ${note.ifBlank { "-" }}
                 """.trimIndent()
                 val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(
-                    "mailto:${Constants.SUPPORT_EMAIL}?subject=${Uri.encode("MoonVPN order: $productName")}&body=${Uri.encode(body)}"
+                    "mailto:${Constants.SUPPORT_EMAIL}?subject=${Uri.encode("MoonGate order: $productName")}&body=${Uri.encode(body)}"
                 ))
                 try {
                     context.startActivity(Intent.createChooser(intent, null))

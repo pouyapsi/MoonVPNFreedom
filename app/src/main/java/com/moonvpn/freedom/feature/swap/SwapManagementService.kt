@@ -39,9 +39,26 @@ class SwapManagementService(private val executor: SshCommandExecutor = SshComman
         val parsed = if (result.success) parseStatus(result.stdout) else null
         return SwapOperationResult(
             result.success && parsed?.managedActive == true,
-            if (result.success && parsed?.managedActive == true) "MoonVPN Swap was created and verified."
+            if (result.success && parsed?.managedActive == true) "MoonGate Swap was created and verified."
             else "Swap creation failed; other Swap devices were not changed.", parsed,
             if (result.success) "" else result.error ?: result.stderr.takeLast(4_000))
+    }
+
+    suspend fun optimizeSwappiness(server: ServerInfo): SwapOperationResult {
+        val result = executor.executeDetailedAsRoot(
+            connection(server),
+            optimizeSwappinessCommand(),
+            timeoutSeconds = 120
+        )
+        val parsed = if (result.success) parseStatus(result.stdout) else null
+        val verified = result.success && parsed?.swappiness == OPTIMIZED_SWAPPINESS
+        return SwapOperationResult(
+            verified,
+            if (verified) "Swappiness was optimized and verified at $OPTIMIZED_SWAPPINESS."
+            else "Swappiness optimization could not be verified.",
+            parsed,
+            if (result.success) "" else result.error ?: result.stderr.takeLast(4_000)
+        )
     }
 
     suspend fun removeManaged(server: ServerInfo): SwapOperationResult {
@@ -49,7 +66,7 @@ class SwapManagementService(private val executor: SshCommandExecutor = SshComman
         val parsed = if (result.success) parseStatus(result.stdout) else null
         return SwapOperationResult(
             result.success && parsed?.managedActive == false,
-            if (result.success) "Only the Swap file managed by MoonVPN was removed." else "Managed Swap removal failed.",
+            if (result.success) "Only the Swap file managed by MoonGate was removed." else "Managed Swap removal failed.",
             parsed, if (result.success) "" else result.error ?: result.stderr.takeLast(4_000))
     }
 
@@ -74,10 +91,21 @@ class SwapManagementService(private val executor: SshCommandExecutor = SshComman
         set -euo pipefail
         size_gb='$gigabytes'; bytes=${'$'}((size_gb * 1024 * 1024 * 1024)); reserve=${'$'}((512 * 1024 * 1024))
         available=${'$'}(df -PB1 / | awk 'NR==2 {print ${'$'}4}')
+        optimize_swappiness() {
+          mkdir -p /var/backups/moonvpn/swap; chmod 700 /var/backups/moonvpn/swap
+          if [ ! -f /var/backups/moonvpn/swap/swappiness-before ]; then
+            sysctl -n vm.swappiness > /var/backups/moonvpn/swap/swappiness-before
+            chmod 600 /var/backups/moonvpn/swap/swappiness-before
+          fi
+          printf 'vm.swappiness=$OPTIMIZED_SWAPPINESS\n' > /etc/sysctl.d/99-moonvpn-swap.conf
+          chmod 644 /etc/sysctl.d/99-moonvpn-swap.conf
+          sysctl -w vm.swappiness=$OPTIMIZED_SWAPPINESS >/dev/null
+          [ "${'$'}(sysctl -n vm.swappiness)" = '$OPTIMIZED_SWAPPINESS' ]
+        }
         if swapon --show=NAME --noheadings 2>/dev/null | awk '{print ${'$'}1}' | grep -Fxq /swapfile.moonvpn; then
           current=${'$'}(stat -c '%s' /swapfile.moonvpn)
-          if [ "${'$'}current" -eq "${'$'}bytes" ]; then ${statusCommand()}; exit 0; fi
-          echo 'MoonVPN Swap already exists with a different size. Remove it before resizing.' >&2; exit 42
+          if [ "${'$'}current" -eq "${'$'}bytes" ]; then optimize_swappiness; ${statusCommand()}; exit 0; fi
+          echo 'MoonGate Swap already exists with a different size. Remove it before resizing.' >&2; exit 42
         fi
         [ ! -e /swapfile.moonvpn ] || { echo 'An inactive /swapfile.moonvpn already exists; refusing to overwrite it.' >&2; exit 43; }
         [ "${'$'}available" -ge "${'$'}((bytes + reserve))" ] || { echo 'Not enough disk space while preserving a 512 MB reserve.' >&2; exit 44; }
@@ -94,24 +122,36 @@ class SwapManagementService(private val executor: SshCommandExecutor = SshComman
         fi
         mkdir -p /var/backups/moonvpn/swap; chmod 700 /var/backups/moonvpn/swap
         cp -a /etc/fstab /var/backups/moonvpn/swap/fstab-before 2>/dev/null || true
-        if [ ! -f /var/backups/moonvpn/swap/swappiness-before ]; then
-          sysctl -n vm.swappiness > /var/backups/moonvpn/swap/swappiness-before
-          chmod 600 /var/backups/moonvpn/swap/swappiness-before
-        fi
         awk '${'$'}1 != "/swapfile.moonvpn" {print}' /etc/fstab > /etc/fstab.moonvpn
         printf '/swapfile.moonvpn none swap sw 0 0\n' >> /etc/fstab.moonvpn
         install -m 644 /etc/fstab.moonvpn /etc/fstab; rm -f /etc/fstab.moonvpn
         # A VPN panel should prefer RAM and use Swap only under real pressure.
-        # Keep this in a dedicated file so MoonVPN never rewrites unrelated
+        # Keep this in a dedicated file so MoonGate never rewrites unrelated
         # sysctl settings owned by the user or the distribution.
-        printf 'vm.swappiness=10\n' > /etc/sysctl.d/99-moonvpn-swap.conf
-        chmod 644 /etc/sysctl.d/99-moonvpn-swap.conf
-        sysctl -w vm.swappiness=10 >/dev/null
-        [ "${'$'}(sysctl -n vm.swappiness)" = '10' ] || {
+        optimize_swappiness || {
           echo 'Swap was enabled, but vm.swappiness could not be verified.' >&2
           exit 45
         }
         trap - ERR
+        ${statusCommand()}
+    """.trimIndent()
+
+    private fun optimizeSwappinessCommand() = """
+        set -euo pipefail
+        total_kib=${'$'}(awk '/SwapTotal:/ {print ${'$'}2}' /proc/meminfo)
+        [ "${'$'}{total_kib:-0}" -gt 0 ] || {
+          echo 'No active Swap is available for swappiness optimization.' >&2
+          exit 46
+        }
+        mkdir -p /var/backups/moonvpn/swap; chmod 700 /var/backups/moonvpn/swap
+        if [ ! -f /var/backups/moonvpn/swap/swappiness-before ]; then
+          sysctl -n vm.swappiness > /var/backups/moonvpn/swap/swappiness-before
+          chmod 600 /var/backups/moonvpn/swap/swappiness-before
+        fi
+        printf 'vm.swappiness=$OPTIMIZED_SWAPPINESS\n' > /etc/sysctl.d/99-moonvpn-swap.conf
+        chmod 644 /etc/sysctl.d/99-moonvpn-swap.conf
+        sysctl -w vm.swappiness=$OPTIMIZED_SWAPPINESS >/dev/null
+        [ "${'$'}(sysctl -n vm.swappiness)" = '$OPTIMIZED_SWAPPINESS' ]
         ${statusCommand()}
     """.trimIndent()
 
@@ -142,5 +182,9 @@ class SwapManagementService(private val executor: SshCommandExecutor = SshComman
             managedActive = value("MOON_SWAP_ACTIVE=") == 1L,
             swappiness = value("MOON_SWAP_SWAPPINESS=")?.toInt() ?: return null
         )
+    }
+
+    private companion object {
+        const val OPTIMIZED_SWAPPINESS = 10
     }
 }

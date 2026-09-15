@@ -6,6 +6,7 @@ import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.provisioning.InboundChoice
 import com.moonvpn.freedom.provisioning.MarzbanPostInstallPlanFactory
 import com.moonvpn.freedom.provisioning.PanelCapabilityMatrix
+import com.moonvpn.freedom.provisioning.TunnelProtocol
 import java.nio.charset.StandardCharsets
 
 class MarzbanInstallerAdapter(
@@ -25,6 +26,11 @@ class MarzbanInstallerAdapter(
                 mkdir -p "${'$'}backup_dir"
                 stamp=${'$'}(date -u +%Y%m%dT%H%M%SZ)
                 archive="${'$'}backup_dir/marzban-${'$'}stamp.tar.gz"
+                staging=""
+                cleanup_staging() {
+                  if [ -n "${'$'}staging" ]; then rm -rf -- "${'$'}staging"; fi
+                }
+                trap cleanup_staging EXIT
                 paths=""
                 if [ -d /opt/marzban ]; then
                   paths="${'$'}paths opt/marzban"
@@ -35,7 +41,26 @@ class MarzbanInstallerAdapter(
                 if [ -z "${'$'}paths" ]; then
                   echo NONE
                 else
-                  tar -C / -czf "${'$'}archive" ${'$'}paths
+                  # A live SQLite file may have committed pages in WAL. Add a
+                  # standalone backup-API snapshot specifically for migration;
+                  # keep the full directory archive for ordinary rollback.
+                  if [ -s /var/lib/marzban/db.sqlite3 ]; then
+                    staging=${'$'}(mktemp -d)
+                    install -d -m 700 "${'$'}staging/var/lib/marzban"
+                    python3 - <<PY_SQLITE_BACKUP
+                import sqlite3
+                source = sqlite3.connect("file:/var/lib/marzban/db.sqlite3?mode=ro", uri=True)
+                destination = sqlite3.connect("${'$'}staging/var/lib/marzban/moongate-migration.sqlite3")
+                source.backup(destination)
+                assert destination.execute("pragma integrity_check").fetchone()[0] == "ok"
+                destination.close()
+                source.close()
+                PY_SQLITE_BACKUP
+                    tar -czf "${'$'}archive" -C / ${'$'}paths \
+                      -C "${'$'}staging" var/lib/marzban/moongate-migration.sqlite3
+                  else
+                    tar -C / -czf "${'$'}archive" ${'$'}paths
+                  fi
                   chmod 600 "${'$'}archive"
                   echo "${'$'}archive"
                 fi
@@ -86,14 +111,21 @@ class MarzbanInstallerAdapter(
                     exit 137
                   fi
                 }
+                remove_stopped_conflict() {
+                  container_id=${'$'}(docker ps -aq --filter name='^/marzban-marzban-1$' | head -n 1 || true)
+                  [ -n "${'$'}container_id" ] || return 0
+                  running=${'$'}(docker inspect -f '{{.State.Running}}' "${'$'}container_id" 2>/dev/null || echo false)
+                  if [ "${'$'}running" != true ]; then
+                    docker rm -f "${'$'}container_id" >/dev/null 2>&1 || true
+                  fi
+                }
                 stabilize_panel() {
                   fail_if_oom
-                  if command -v marzban >/dev/null 2>&1; then
-                    timeout 120s marzban up -n >/dev/null 2>&1 ||
-                      timeout 120s marzban restart -n >/dev/null 2>&1 || true
-                  fi
+                  remove_stopped_conflict
                   if [ -f /opt/marzban/docker-compose.yml ]; then
-                    (cd /opt/marzban && timeout 120s docker compose up -d) >/dev/null 2>&1 || true
+                    (cd /opt/marzban && timeout 120s docker compose up -d --remove-orphans) >/dev/null 2>&1 || true
+                  elif command -v marzban >/dev/null 2>&1; then
+                    timeout 120s marzban up -n >/dev/null 2>&1 || true
                   fi
                   for stable_attempt in ${'$'}(seq 1 90); do
                     fail_if_oom
@@ -118,23 +150,27 @@ class MarzbanInstallerAdapter(
                 installer_status=0
                 for attempt in ${'$'}(seq 1 300); do
                   fail_if_oom
-                  if panel_ready && api_ready; then
-                    if kill -0 "${'$'}installer_pid" 2>/dev/null; then
-                      kill "${'$'}installer_pid" 2>/dev/null || true
-                      sleep 2
-                      pkill -P "${'$'}installer_pid" 2>/dev/null || true
-                      wait "${'$'}installer_pid" 2>/dev/null || true
-                    fi
-                    exit 0
-                  fi
                   if [ "${'$'}installer_done" -eq 0 ] &&
                      ! kill -0 "${'$'}installer_pid" 2>/dev/null; then
                     installer_done=1
                     wait "${'$'}installer_pid" || installer_status=${'$'}?
                     if [ "${'$'}installer_status" -ne 0 ]; then
+                      # The upstream installer can exit non-zero even after
+                      # Docker has successfully started a healthy Marzban.
+                      # Prefer real container and local API health over that
+                      # process status before reporting a failed install.
+                      if stabilize_panel; then
+                        exit 0
+                      fi
                       tail -n 80 "${'$'}log" >&2 || true
                       exit "${'$'}installer_status"
                     fi
+                  fi
+                  # Do not terminate the upstream installer merely because the
+                  # API answers. Let it finish its own final steps naturally,
+                  # then accept the installation only while health stays good.
+                  if [ "${'$'}installer_done" -eq 1 ] && panel_ready && api_ready; then
+                    exit 0
                   fi
                   sleep 5
                 done
@@ -158,12 +194,28 @@ class MarzbanInstallerAdapter(
             ?.takeIf(String::isNotBlank)
             ?.let(MarzbanPostInstallPlanFactory::normalizeAdminUsername)
         val panelPassword = server.panelPassword
+        if (!panelUsername.isNullOrBlank() &&
+            !MarzbanPostInstallPlanFactory.validAdminUsername(panelUsername)
+        ) {
+            return PanelOperationResult(
+                success = false,
+                message = "Marzban administrator username is invalid.",
+                details = "Use the exact username you want to receive in the panel. It must contain 3-32 letters, numbers, or underscores; MoonVPN will not rename it automatically."
+            )
+        }
         val adminResult =
             if (!panelUsername.isNullOrBlank() && !panelPassword.isNullOrBlank()) {
                 executor.executeDetailedAsRoot(
                     server = server,
                     command = """
                         set -eu
+                        exec 9>/var/lock/moonvpn-marzban-operation.lock
+                        # A previous mobile SSH request can keep completing after Android loses its channel.
+                        # Wait for that resumable server task instead of reporting a false conflict.
+                        flock -w 180 9 || {
+                          echo 'Another MoonVPN Marzban task is still running. Wait a little, then continue from the saved step.' >&2
+                          exit 75
+                        }
                         IFS= read -r panel_username
                         IFS= read -r MARZBAN_ADMIN_PASSWORD
                         IFS= read -r telegram_admin_id
@@ -182,6 +234,17 @@ class MarzbanInstallerAdapter(
                             exit 137
                           fi
                         }
+                        remove_stopped_conflict() {
+                          container_id=${'$'}(docker ps -aq --filter name='^/marzban-marzban-1$' | head -n 1 || true)
+                          [ -n "${'$'}container_id" ] || return 0
+                          running=${'$'}(docker inspect -f '{{.State.Running}}' "${'$'}container_id" 2>/dev/null || echo false)
+                          if [ "${'$'}running" != true ]; then
+                            docker rm -f "${'$'}container_id" >/dev/null 2>&1 || true
+                          fi
+                        }
+                        running_container_id() {
+                          docker ps -q --filter name='^/marzban-marzban-1$' | head -n 1
+                        }
                         token_ok() {
                           curl -fsS --max-time 10 \
                             --data-urlencode "username=${'$'}panel_username" \
@@ -191,11 +254,18 @@ class MarzbanInstallerAdapter(
                         }
                         recover_api_once() {
                           fail_if_oom
-                          if command -v marzban >/dev/null 2>&1; then
-                            timeout 60s marzban up -n >/dev/null 2>&1 || true
-                          elif [ -f /opt/marzban/docker-compose.yml ]; then
-                            (cd /opt/marzban && timeout 60s docker compose up -d) \
+                          if [ -n "${'$'}(running_container_id)" ]; then
+                            # A running container may still need a few seconds
+                            # for migrations/startup. Do not restart it while
+                            # the API wait loop is already handling that state.
+                            return 0
+                          fi
+                          remove_stopped_conflict
+                          if [ -f /opt/marzban/docker-compose.yml ]; then
+                            (cd /opt/marzban && timeout 60s docker compose up -d --remove-orphans) \
                               >/dev/null 2>&1 || true
+                          elif command -v marzban >/dev/null 2>&1; then
+                            timeout 60s marzban up -n >/dev/null 2>&1 || true
                           fi
                         }
                         if ! api_ready; then
@@ -220,10 +290,15 @@ class MarzbanInstallerAdapter(
                           set -- "${'$'}@" --telegram-id "${'$'}telegram_admin_id"
                         fi
                         set +e
+                        container_id=${'$'}(running_container_id)
+                        if [ -z "${'$'}container_id" ]; then
+                          echo "Marzban container is not running for administrator creation." >&2
+                          exit 66
+                        fi
                         create_output=${'$'}(
                           timeout --signal=TERM 60s \
                             docker exec -e MARZBAN_ADMIN_PASSWORD \
-                            marzban-marzban-1 marzban-cli "${'$'}@" </dev/null 2>&1
+                            "${'$'}container_id" marzban-cli "${'$'}@" </dev/null 2>&1
                         )
                         status=${'$'}?
                         set -e
@@ -243,7 +318,7 @@ class MarzbanInstallerAdapter(
                         exit 65
                     """.trimIndent(),
                     standardInput = "$panelUsername\n$panelPassword\n${server.marzbanTelegramChatId.orEmpty().trim()}\n",
-                    timeoutSeconds = 210
+                    timeoutSeconds = 420
                 )
             } else {
                 null
@@ -260,6 +335,11 @@ class MarzbanInstallerAdapter(
                 server = server,
                 command = """
                     set -euo pipefail
+                    exec 9>/var/lock/moonvpn-marzban-operation.lock
+                    flock -w 20 9 || {
+                      echo 'Another MoonVPN Marzban task is still running. Wait a little, then continue from the saved step.' >&2
+                      exit 75
+                    }
                     IFS= read -r backup_chat_id
                     IFS= read -r backup_bot_token
                     case "${'$'}backup_chat_id" in
@@ -304,7 +384,13 @@ class MarzbanInstallerAdapter(
                       "${'$'}marzban_command" >> "${'$'}temporary_cron"
                     crontab "${'$'}temporary_cron"
                     systemctl enable --now cron >/dev/null 2>&1 || true
-                    marzban restart -n
+                    if docker ps -q --filter name='^/marzban-marzban-1$' | grep -q .; then
+                      timeout 90s docker restart marzban-marzban-1 >/dev/null
+                    elif [ -f /opt/marzban/docker-compose.yml ]; then
+                      (cd /opt/marzban && timeout 90s docker compose up -d --remove-orphans) >/dev/null
+                    else
+                      timeout 90s marzban up -n >/dev/null
+                    fi
                     grep -Fxq 'BACKUP_SERVICE_ENABLED=true' "${'$'}env_file"
                     grep -Fq 'BACKUP_CRON_SCHEDULE="0 0 * * *"' "${'$'}env_file"
                     crontab -l | grep -Fq '# marzban-backup-service'
@@ -351,7 +437,10 @@ class MarzbanInstallerAdapter(
             )
         }
         val supported = PanelCapabilityMatrix.forPanel(PanelType.MARZBAN).protocols
-        val unsupported = requestedInbounds.map { it.protocol }.filterNot(supported::contains)
+        // This protocol is reserved for the free Marzban path for now; it is
+        // intentionally not added to the general Plus selector yet.
+        val unsupported = requestedInbounds.map { it.protocol }
+            .filterNot { it in supported || it == TunnelProtocol.VLESS_WEBSOCKET }
         if (unsupported.isNotEmpty()) {
             return PanelOperationResult(
                 success = false,
@@ -382,6 +471,13 @@ class MarzbanInstallerAdapter(
         val domain = server.domain.orEmpty().trim().lowercase()
         if (panelUsername.isBlank() || panelPassword.isBlank()) {
             return PanelOperationResult(false, "Marzban Plus requires panel administrator credentials.")
+        }
+        if (!MarzbanPostInstallPlanFactory.validAdminUsername(panelUsername)) {
+            return PanelOperationResult(
+                false,
+                "Marzban administrator username is invalid.",
+                "Use the exact username you want to receive in the panel. It must contain 3-32 letters, numbers, or underscores; MoonVPN will not rename it automatically."
+            )
         }
         val inboundSpec = requestedInbounds.joinToString("\n") {
             "${it.protocol.name}|${it.port}"
@@ -417,6 +513,7 @@ class MarzbanInstallerAdapter(
 
                 tags = {
                     "VLESS_REALITY": "MOON_VLESS_REALITY",
+                    "VLESS_WEBSOCKET": "MOON_VLESS_WEBSOCKET",
                     "VLESS_XHTTP": "MOON_VLESS_XHTTP",
                     "VLESS_GRPC": "MOON_VLESS_GRPC",
                     "VMESS_WEBSOCKET": "MOON_VMESS_WEBSOCKET",
@@ -488,6 +585,12 @@ class MarzbanInstallerAdapter(
                             "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
                             "streamSettings": {"network": "tcp", "security": "reality",
                                 "tcpSettings": {}, "realitySettings": reality(old)},
+                            "sniffing": sniffing}
+                    if name == "VLESS_WEBSOCKET":
+                        return {"tag": tag, "listen": "0.0.0.0", "port": port,
+                            "protocol": "vless", "settings": {"clients": [], "decryption": "none"},
+                            "streamSettings": {"network": "ws", "security": "tls",
+                                "wsSettings": {"path": "/moon-ws", "headers": {}}, "tlsSettings": tls()},
                             "sniffing": sniffing}
                     if name == "VLESS_XHTTP":
                         return {"tag": tag, "listen": "0.0.0.0", "port": port,
@@ -564,16 +667,16 @@ class MarzbanInstallerAdapter(
                 hosts = request("/api/hosts", token=token)
                 for item in entries:
                     name, tag, port = item["protocol"], item["tag"], item["port"]
-                    is_tls = name in ("VLESS_XHTTP", "VLESS_GRPC", "VMESS_WEBSOCKET", "TROJAN_TLS")
+                    is_tls = name in ("VLESS_WEBSOCKET", "VLESS_XHTTP", "VLESS_GRPC", "VMESS_WEBSOCKET", "TROJAN_TLS")
                     is_reality = name == "VLESS_REALITY"
                     path = "/moon-xhttp" if name == "VLESS_XHTTP" else (
-                        "/moon-ws" if name == "VMESS_WEBSOCKET" else None)
+                        "/moon-ws" if name in ("VLESS_WEBSOCKET", "VMESS_WEBSOCKET") else None)
                     hosts[tag] = [{
                         "remark": "Moon " + name.replace("_", " ").title(),
                         "address": domain,
                         "port": port,
                         "sni": "www.cloudflare.com" if is_reality else (domain if is_tls else None),
-                        "host": domain if name in ("VLESS_XHTTP", "VMESS_WEBSOCKET") else None,
+                        "host": domain if name in ("VLESS_WEBSOCKET", "VLESS_XHTTP", "VMESS_WEBSOCKET") else None,
                         "path": path,
                         "security": "tls" if is_tls else "inbound_default",
                         "alpn": "h2,http/1.1" if is_tls else "",
@@ -582,11 +685,38 @@ class MarzbanInstallerAdapter(
                         "is_disabled": False,
                     }]
                 request("/api/hosts", hosts, token, method="PUT", timeout=60)
+                saved_hosts = request("/api/hosts", token=token)
+                for item in entries:
+                    name, tag = item["protocol"], item["tag"]
+                    host_rows = saved_hosts.get(tag) or []
+                    first = host_rows[0] if host_rows else {}
+                    if name == "VLESS_REALITY" and first.get("sni") not in (
+                        "www.cloudflare.com", "cloudflare.com"
+                    ):
+                        raise RuntimeError(
+                            "Marzban Reality Host Setting SNI was not saved correctly"
+                        )
+                    if name == "VLESS_XHTTP" and (
+                        first.get("security") != "tls" or
+                        first.get("sni") != domain or
+                        first.get("path") != "/moon-xhttp"
+                    ):
+                        raise RuntimeError(
+                            "Marzban XHTTP Host Setting was not saved correctly"
+                        )
+                    if name == "VLESS_WEBSOCKET" and (
+                        first.get("security") != "tls" or
+                        first.get("sni") != domain or
+                        first.get("path") != "/moon-ws"
+                    ):
+                        raise RuntimeError(
+                            "Marzban VLESS WebSocket Host Setting was not saved correctly"
+                        )
 
                 protocols = {}
                 for item in entries:
                     api_protocol = {
-                        "VLESS_REALITY": "vless", "VLESS_XHTTP": "vless",
+                        "VLESS_REALITY": "vless", "VLESS_WEBSOCKET": "vless", "VLESS_XHTTP": "vless",
                         "VLESS_GRPC": "vless", "VMESS_WEBSOCKET": "vmess",
                         "TROJAN_TLS": "trojan", "SHADOWSOCKS_2022": "shadowsocks",
                     }[item["protocol"]]
@@ -619,7 +749,7 @@ class MarzbanInstallerAdapter(
                         decoded = b""
                     material = content + b"\n" + decoded
                     expected = {
-                        "VLESS_REALITY": b"vless://", "VLESS_XHTTP": b"vless://",
+                        "VLESS_REALITY": b"vless://", "VLESS_WEBSOCKET": b"vless://", "VLESS_XHTTP": b"vless://",
                         "VLESS_GRPC": b"vless://", "VMESS_WEBSOCKET": b"vmess://",
                         "TROJAN_TLS": b"trojan://", "SHADOWSOCKS_2022": b"ss://",
                     }
@@ -732,8 +862,39 @@ class MarzbanInstallerAdapter(
             server = server,
             command = """
                 set -eu
+                exec 9>/var/lock/moonvpn-marzban-operation.lock
+                flock -w 20 9 || {
+                  echo 'Another MoonVPN Marzban task is still running. Wait a little, then continue from the saved step.' >&2
+                  exit 75
+                }
                 IFS= read -r public_domain
                 env_file=/opt/marzban/.env
+                remove_stopped_conflict() {
+                  container_id=${'$'}(docker ps -aq --filter name='^/marzban-marzban-1$' | head -n 1 || true)
+                  [ -n "${'$'}container_id" ] || return 0
+                  running=${'$'}(docker inspect -f '{{.State.Running}}' "${'$'}container_id" 2>/dev/null || echo false)
+                  if [ "${'$'}running" != true ]; then
+                    docker rm -f "${'$'}container_id" >/dev/null 2>&1 || true
+                  fi
+                }
+                ensure_marzban_started() {
+                  if docker ps -q --filter name='^/marzban-marzban-1$' | grep -q .; then
+                    return 0
+                  fi
+                  remove_stopped_conflict
+                  if [ -f /opt/marzban/docker-compose.yml ]; then
+                    (cd /opt/marzban && timeout 120s docker compose up -d --remove-orphans) >/dev/null 2>&1 || true
+                  elif command -v marzban >/dev/null 2>&1; then
+                    timeout 120s marzban up -n >/dev/null 2>&1 || true
+                  fi
+                }
+                restart_marzban_once() {
+                  if docker ps -q --filter name='^/marzban-marzban-1$' | grep -q .; then
+                    timeout 90s docker restart marzban-marzban-1 >/dev/null 2>&1 || true
+                  else
+                    ensure_marzban_started
+                  fi
+                }
                 ensure_nginx_ready() {
                   nginx -t
                   systemctl enable --now nginx
@@ -753,10 +914,7 @@ class MarzbanInstallerAdapter(
                 wait_marzban_api() {
                   for attempt in ${'$'}(seq 1 90); do
                     curl -fsS --max-time 5 http://127.0.0.1:8000/openapi.json >/dev/null 2>&1 && return 0
-                    if command -v marzban >/dev/null 2>&1; then
-                      timeout 120s marzban up -n >/dev/null 2>&1 ||
-                        timeout 120s marzban restart -n >/dev/null 2>&1 || true
-                    fi
+                    ensure_marzban_started
                     sleep 2
                   done
                   echo 'Marzban local API did not become ready before public HTTPS verification.' >&2
@@ -805,7 +963,7 @@ class MarzbanInstallerAdapter(
                   /etc/nginx/sites-enabled/moonvpn-marzban.conf
                 rm -f /etc/nginx/sites-enabled/default
                 ensure_nginx_ready
-                marzban restart -n
+                restart_marzban_once
                 wait_marzban_api
                 ensure_nginx_ready
                 if command -v ufw >/dev/null 2>&1 && ufw status | grep -q '^Status: active'; then
@@ -835,7 +993,7 @@ class MarzbanInstallerAdapter(
                 marzban status
                 ${plan.verifyCommand}
             """.trimIndent(),
-            timeoutSeconds = 300,
+            timeoutSeconds = 600,
             standardInput = "${plan.domain}\n"
         )
 
@@ -879,7 +1037,14 @@ class MarzbanInstallerAdapter(
                 test -f "$archive"
                 tar -C / -xzf "$archive"
                 if command -v marzban >/dev/null 2>&1; then
-                  marzban restart -n || true
+                  if command -v docker >/dev/null 2>&1 && docker ps --format '{{.Names}}' | grep -qx 'marzban-marzban-1'; then
+                    timeout 90s docker restart marzban-marzban-1 || true
+                  elif command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && test -d /opt/marzban; then
+                    cd /opt/marzban
+                    docker compose up -d --remove-orphans || true
+                  else
+                    marzban up -n || true
+                  fi
                 fi
             """.trimIndent()
         )

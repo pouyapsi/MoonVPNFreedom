@@ -57,4 +57,23 @@ class ServerSetupValidatorTest {
         )
         assertEquals(4, errors.size)
     }
+
+    @Test
+    fun optionalDirectDomainMustBeValidAndDifferent() {
+        assertTrue(
+            ServerSetupValidator.errors(
+                valid().copy(directDomain = "direct.example.com")
+            ).isEmpty()
+        )
+        assertTrue(
+            ServerSetupValidator.errors(
+                valid().copy(directDomain = "panel.example.com")
+            ).any { it.contains("different") }
+        )
+        assertTrue(
+            ServerSetupValidator.serverOnlyErrors(
+                valid().copy(directDomain = "not a domain")
+            ).any { it.contains("direct-connection") }
+        )
+    }
 }

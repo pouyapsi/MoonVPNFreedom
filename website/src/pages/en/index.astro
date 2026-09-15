@@ -1,0 +1,12 @@
+---
+// English home page.
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import HomeView from '../../views/HomeView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout locale="en" slug="" title={t.home.title} description={t.home.description}>
+  <HomeView locale="en" />
+</BaseLayout>

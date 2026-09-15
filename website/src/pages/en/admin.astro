@@ -1,0 +1,11 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import AdminView from '../../views/AdminView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout locale="en" slug="admin" title={t.admin.title} description={t.admin.description} noindex>
+  <AdminView locale="en" />
+</BaseLayout>

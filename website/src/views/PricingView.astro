@@ -1,0 +1,108 @@
+---
+/**
+ * Pricing page body: Free vs Plus.
+ *
+ * Every figure comes from `src/data/pricing.ts`, which transcribes the limits the
+ * backend actually enforces. No fiat price is shown because the backend defines
+ * none.
+ */
+import { dictionary } from '../i18n';
+import { localizePath, type Locale } from '../i18n/locales';
+import { PLAN_FEATURES, PLUS_PRICE } from '../data/pricing';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+const numberLocale = locale === 'fa' ? 'fa-IR' : 'en-US';
+
+/**
+ * Resolves a cell: `null` is an em dash, a dictionary key resolves through
+ * `pricing.values`, and anything else (e.g. `'1'`) is a number to localize.
+ */
+function cell(value: string | null): string {
+  if (value === null) return t.common.notAvailable;
+  const values = t.pricing.values as Record<string, string | undefined>;
+  const translated = values[value];
+  if (translated) return translated;
+  const numeric = Number(value);
+  return Number.isFinite(numeric) ? numeric.toLocaleString(numberLocale) : value;
+}
+
+const plusAmount = `${PLUS_PRICE.amountTon.toLocaleString(numberLocale)} ${PLUS_PRICE.currency}`;
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.pricing.heading}</h1>
+    <p>{t.pricing.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <div class="grid">
+      <article class="card plan">
+        <h3>{t.pricing.freeName}</h3>
+        <p class="plan__price">{t.pricing.freePrice}</p>
+        <p class="plan__period">{t.pricing.freePeriod}</p>
+        <p>{t.pricing.freeSummary}</p>
+        <a class="btn btn--ghost" href={localizePath(locale, 'download')}>
+          {t.pricing.ctaFree}
+        </a>
+      </article>
+
+      <article class="card plan plan--featured">
+        <h3>{t.pricing.plusName}</h3>
+        <p class="plan__price mono-wrap">{plusAmount}</p>
+        <p class="plan__period">{t.pricing.perPeriod} — {t.pricing.plusPriceNote}</p>
+        <p>{t.pricing.plusSummary}</p>
+        <a class="btn btn--primary" href={localizePath(locale, 'download')}>
+          {t.pricing.ctaPlus}
+        </a>
+        <p class="plan__note">{t.pricing.ctaPlusNote}</p>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <div class="note note--warning">
+      <h3>{t.pricing.fiatUnavailable}</h3>
+      <p>{t.pricing.fiatUnavailableNote}</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="table-wrap">
+      <table>
+        <caption>{t.pricing.tableCaption}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{t.pricing.featureColumn}</th>
+            <th scope="col">{t.pricing.freeName}</th>
+            <th scope="col">{t.pricing.plusName}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {
+            PLAN_FEATURES.map((feature) => (
+              <tr>
+                <th scope="row">
+                  {t.pricing.rows[feature.key as keyof typeof t.pricing.rows]}
+                </th>
+                <td>{cell(feature.free)}</td>
+                <td>{cell(feature.plus)}</td>
+              </tr>
+            ))
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>

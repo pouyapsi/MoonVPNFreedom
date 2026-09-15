@@ -15,7 +15,9 @@ data class PanelOperationResult(
     val message: String,
     val details: String = "",
     val panelUrl: String? = null,
-    val deliveryEvidence: PanelDeliveryEvidence? = null
+    val deliveryEvidence: PanelDeliveryEvidence? = null,
+    val panelUsername: String? = null,
+    val panelPassword: String? = null
 )
 
 data class PanelDeliveryEvidence(
@@ -36,6 +38,10 @@ interface PanelInstallerAdapter {
         requestedInbounds: List<InboundChoice>
     ): PanelOperationResult = install(server)
     suspend fun verify(server: ServerConnectionInfo): PanelOperationResult
+    suspend fun verify(
+        server: ServerConnectionInfo,
+        requestedInbounds: List<InboundChoice>
+    ): PanelOperationResult = verify(server)
     suspend fun rollback(
         server: ServerConnectionInfo,
         backup: PanelBackup

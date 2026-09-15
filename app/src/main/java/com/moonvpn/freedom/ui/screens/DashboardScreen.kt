@@ -42,7 +42,7 @@ fun DashboardScreen(
     val displayConfigUrl = if (config.generatedConfigUrl.isNotBlank()) {
         config.generatedConfigUrl
     } else {
-        "vless://uuid@${if (config.serverIp.isBlank()) "127.0.0.1" else config.serverIp}:443?security=reality#MoonVPN-Default"
+        "vless://uuid@${if (config.serverIp.isBlank()) "127.0.0.1" else config.serverIp}:443?security=reality#MoonGate-Default"
     }
 
     Column(
@@ -272,7 +272,7 @@ fun DashboardScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Upgrade to MoonVPN PLUS",
+                        text = "Upgrade to MoonGate Plus",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = TonGold

@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.data.ssh
 
 import com.jcraft.jsch.Session
+import java.security.MessageDigest
 
 object SshSessionPool {
     private val sessions = mutableMapOf<String, Session>()
@@ -15,7 +16,7 @@ object SshSessionPool {
     ): Session {
         val normalizedHost = host.trim()
         val key = key(username, password, normalizedHost, port)
-        sessions[key]?.takeIf { it.isConnected }?.let { return it }
+        sessions[key]?.takeIf { it.isConnected && it.isHealthy() }?.let { return it }
         sessions.remove(key)?.let { runCatching { it.disconnect() } }
 
         return SshSessionFactory.connect(
@@ -45,5 +46,16 @@ object SshSessionPool {
     }
 
     private fun key(username: String, password: String, host: String, port: Int): String =
-        "${username}@${host}:${port}#${password.hashCode()}"
+        "${username}@${host}:${port}#${passwordFingerprint(password)}"
+
+    private fun passwordFingerprint(password: String): String =
+        MessageDigest.getInstance("SHA-256")
+            .digest(password.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+
+    private fun Session.isHealthy(): Boolean =
+        runCatching {
+            sendKeepAliveMsg()
+            true
+        }.getOrDefault(false)
 }

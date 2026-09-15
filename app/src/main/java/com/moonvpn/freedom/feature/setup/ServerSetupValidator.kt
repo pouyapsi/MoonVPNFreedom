@@ -1,5 +1,7 @@
 package com.moonvpn.freedom.feature.setup
 
+import com.moonvpn.freedom.provisioning.DualDomainConnectionPolicy
+
 data class ServerSetupInput(
     val serverIp: String,
     val domain: String,
@@ -13,7 +15,8 @@ data class ServerSetupInput(
     val relayIp: String = "",
     val relayUsername: String = "",
     val relayPassword: String = "",
-    val relayPort: String = "22"
+    val relayPort: String = "22",
+    val directDomain: String = ""
 )
 
 object ServerSetupValidator {
@@ -41,6 +44,7 @@ object ServerSetupValidator {
     /** Allows a VPS to be stored securely before a panel or domain is chosen. */
     fun serverOnlyErrors(input: ServerSetupInput): List<String> = buildList {
         if (input.serverIp.isBlank()) add("Server address is required.")
+        DualDomainConnectionPolicy.optionalDomainError(input.domain, input.directDomain)?.let(::add)
         if (input.sshUsername.isBlank()) add("SSH username is required.")
         if (input.sshPassword.isBlank()) add("SSH password is required.")
         if (!validPort(input.sshPort)) add("SSH port must be between 1 and 65535.")

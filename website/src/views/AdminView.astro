@@ -1,0 +1,872 @@
+---
+/**
+ * Admin panel.
+ *
+ * The whole page is behind a sign-in form: `require_admin` on the backend reads the
+ * role from the database on every call, so this page cannot grant itself anything
+ * by hiding or showing markup. The tabs only decide what is fetched.
+ *
+ * Route is registered with `noindex: true`, so it is absent from navigation, the
+ * footer and the sitemap, and carries a robots meta tag.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.admin.heading}</h1>
+    <p>{t.admin.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight" id="admin" data-locale={locale}>
+  <div class="shell admin">
+    <!-- Signed out. -->
+    <div id="admin-auth">
+      <div class="card account__card">
+        <h2>{t.admin.signInHeading}</h2>
+        <form id="admin-login" novalidate>
+          <div class="field">
+            <label for="admin-identifier">{t.account.identifierLabel}</label>
+            <input
+              id="admin-identifier"
+              name="identifier"
+              type="text"
+              autocomplete="username"
+              required
+              aria-describedby="admin-identifier-error"
+            />
+            <p class="field__error" id="admin-identifier-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="admin-password">{t.account.passwordLabel}</label>
+            <input
+              id="admin-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              aria-describedby="admin-password-error"
+            />
+            <p class="field__error" id="admin-password-error" role="alert"></p>
+          </div>
+          <button class="btn btn--primary" type="submit" id="admin-submit">
+            {t.admin.signInCta}
+          </button>
+          <p class="field__error field__error--form" id="admin-error" role="alert"></p>
+        </form>
+      </div>
+      <div class="note">
+        <p>{t.admin.noindexNote}</p>
+      </div>
+    </div>
+
+    <!-- Signed in as an administrator. -->
+    <div id="admin-main" hidden>
+      <div class="tabs" role="tablist" aria-label={t.admin.heading}>
+        <button class="tabs__tab" type="button" role="tab" id="tab-stats" aria-controls="panel-stats" aria-selected="true">
+          {t.admin.tabStats}
+        </button>
+        <button class="tabs__tab" type="button" role="tab" id="tab-users" aria-controls="panel-users" aria-selected="false">
+          {t.admin.tabUsers}
+        </button>
+        <button class="tabs__tab" type="button" role="tab" id="tab-orders" aria-controls="panel-orders" aria-selected="false">
+          {t.admin.tabOrders}
+        </button>
+        <button class="tabs__tab" type="button" role="tab" id="tab-methods" aria-controls="panel-methods" aria-selected="false">
+          {t.admin.tabMethods}
+        </button>
+        <button class="tabs__tab" type="button" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false">
+          {t.admin.tabReleases}
+        </button>
+        <button class="btn btn--ghost btn--small" type="button" id="admin-logout">
+          {t.account.logout}
+        </button>
+      </div>
+
+      <!-- Statistics -->
+      <div class="admin__panel" id="panel-stats" role="tabpanel" aria-labelledby="tab-stats">
+        <div class="btn-row">
+          <button class="btn btn--ghost btn--small" type="button" id="stats-refresh">
+            {t.common.refresh}
+          </button>
+        </div>
+        <p class="field__error" id="stats-error" role="alert"></p>
+        <div class="stat-grid" id="stat-grid"></div>
+      </div>
+
+      <!-- Users -->
+      <div class="admin__panel" id="panel-users" role="tabpanel" aria-labelledby="tab-users" hidden>
+        <form id="users-search-form" class="field field--inline" novalidate>
+          <label for="users-search">{t.admin.usersSearchLabel}</label>
+          <input
+            id="users-search"
+            name="search"
+            type="search"
+            autocomplete="off"
+            placeholder={t.admin.usersSearchPlaceholder}
+          />
+          <button class="btn btn--primary btn--small" type="submit">{t.admin.usersSearchCta}</button>
+        </form>
+        <p class="muted" id="users-empty" hidden>{t.admin.usersEmpty}</p>
+        <p class="field__error" id="users-error" role="alert"></p>
+        <p class="field__success" id="users-success"></p>
+        <div class="table-wrap" id="users-wrap" hidden>
+          <table>
+            <caption>{t.admin.tabUsers}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t.admin.colEmail}</th>
+                <th scope="col">{t.admin.colUsername}</th>
+                <th scope="col">{t.admin.colRole}</th>
+                <th scope="col">{t.admin.colPlan}</th>
+                <th scope="col">{t.admin.colVerified}</th>
+                <th scope="col">{t.admin.colStatus}</th>
+                <th scope="col">{t.admin.colTenure}</th>
+                <th scope="col">{t.admin.colOrders}</th>
+                <th scope="col">{t.admin.colActions}</th>
+              </tr>
+            </thead>
+            <tbody id="users-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Orders -->
+      <div class="admin__panel" id="panel-orders" role="tabpanel" aria-labelledby="tab-orders" hidden>
+        <div class="field field--inline">
+          <label for="orders-filter">{t.admin.ordersFilterLabel}</label>
+          <select id="orders-filter">
+            <option value="">{t.admin.ordersFilterAll}</option>
+            <option value="awaiting_review" selected>{t.buy.statusAwaitingReview}</option>
+            <option value="pending">{t.buy.statusPending}</option>
+            <option value="paid">{t.buy.statusPaid}</option>
+            <option value="rejected">{t.buy.statusRejected}</option>
+            <option value="expired">{t.buy.statusExpired}</option>
+          </select>
+        </div>
+        <p class="muted" id="admin-orders-empty" hidden>{t.admin.ordersEmpty}</p>
+        <p class="field__error" id="admin-orders-error" role="alert"></p>
+        <p class="field__success" id="admin-orders-success"></p>
+        <div class="table-wrap" id="admin-orders-wrap" hidden>
+          <table>
+            <caption>{t.admin.tabOrders}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t.buy.orderDate}</th>
+                <th scope="col">{t.admin.colBuyer}</th>
+                <th scope="col">{t.admin.colMethod}</th>
+                <th scope="col">{t.admin.colAmount}</th>
+                <th scope="col">{t.admin.colCardLast4}</th>
+                <th scope="col">{t.admin.colReference}</th>
+                <th scope="col">{t.buy.orderStatus}</th>
+                <th scope="col">{t.admin.colActions}</th>
+              </tr>
+            </thead>
+            <tbody id="admin-orders-body"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Payment methods -->
+      <div class="admin__panel" id="panel-methods" role="tabpanel" aria-labelledby="tab-methods" hidden>
+        <p class="muted">{t.admin.methodsLead}</p>
+        <div class="note">
+          <p>{t.admin.methodGatewayNote}</p>
+        </div>
+        <p class="field__error" id="admin-methods-error" role="alert"></p>
+        <p class="field__success" id="admin-methods-success"></p>
+        <div id="admin-methods-list"></div>
+      </div>
+
+      <!-- Releases -->
+      <div class="admin__panel" id="panel-releases" role="tabpanel" aria-labelledby="tab-releases" hidden>
+        <div class="card account__card">
+          <h2>{t.admin.tabReleases}</h2>
+          <p class="muted">{t.admin.releasesLead}</p>
+          <form id="release-form" novalidate>
+            <div class="field">
+              <label for="release-version">{t.admin.releaseVersionLabel}</label>
+              <input
+                id="release-version"
+                name="version_name"
+                type="text"
+                required
+                placeholder={t.admin.releaseVersionPlaceholder}
+              />
+            </div>
+            <div class="field">
+              <label for="release-code">{t.admin.releaseCodeLabel}</label>
+              <input id="release-code" name="version_code" type="number" min="1" step="1" required />
+            </div>
+            <div class="field">
+              <label for="release-notes-fa">{t.admin.releaseNotesFaLabel}</label>
+              <textarea id="release-notes-fa" name="release_notes_fa" maxlength="2000"></textarea>
+            </div>
+            <div class="field">
+              <label for="release-notes-en">{t.admin.releaseNotesEnLabel}</label>
+              <textarea id="release-notes-en" name="release_notes_en" maxlength="2000"></textarea>
+            </div>
+            <div class="field">
+              <label for="release-file">{t.admin.releaseFileLabel}</label>
+              <input id="release-file" name="file" type="file" accept=".apk" required />
+            </div>
+            <button class="btn btn--primary" type="submit" id="release-submit">
+              {t.admin.releaseUploadCta}
+            </button>
+            <p class="field__error field__error--form" id="release-error" role="alert"></p>
+            <p class="field__success" id="release-success"></p>
+          </form>
+        </div>
+
+        <p class="muted" id="releases-empty" hidden>{t.admin.releasesEmpty}</p>
+        <div class="table-wrap" id="releases-wrap" hidden>
+          <table>
+            <caption>{t.admin.tabReleases}</caption>
+            <thead>
+              <tr>
+                <th scope="col">{t.admin.colVersion}</th>
+                <th scope="col">{t.admin.colBuild}</th>
+                <th scope="col">{t.admin.colSize}</th>
+                <th scope="col">{t.download.sha256Label}</th>
+                <th scope="col">{t.admin.colPublished}</th>
+              </tr>
+            </thead>
+            <tbody id="releases-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script type="application/json" id="admin-strings" set:html={JSON.stringify({
+  admin: t.admin,
+  buyStatus: {
+    pending: t.buy.statusPending,
+    awaiting_review: t.buy.statusAwaitingReview,
+    paid: t.buy.statusPaid,
+    rejected: t.buy.statusRejected,
+    expired: t.buy.statusExpired,
+  },
+  methodNames: t.buy.methodNames,
+  errors: t.account.errors,
+  validation: t.account.validation,
+  submitting: t.account.submitting,
+  notAvailable: t.common.notAvailable,
+  save: t.common.save,
+})} />
+
+<script>
+  import {
+    ApiError,
+    adminDeleteUser,
+    adminOrders,
+    adminPaymentMethods,
+    adminReleases,
+    adminReviewOrder,
+    adminStats,
+    adminUpdatePaymentMethod,
+    adminUpdateUser,
+    adminUploadRelease,
+    adminUsers,
+    login,
+    setToken,
+    type AdminOrder,
+    type AdminPaymentMethod,
+    type AdminUser,
+    type ReleaseInfo,
+  } from '../lib/api';
+  import { validateIdentifier, validatePassword } from '../lib/validation';
+
+  interface Strings {
+    admin: Record<string, string>;
+    buyStatus: Record<string, string>;
+    methodNames: Record<string, string>;
+    errors: Record<string, string>;
+    validation: Record<string, string>;
+    submitting: string;
+    notAvailable: string;
+    save: string;
+  }
+
+  const root = document.getElementById('admin');
+  const stringsNode = document.getElementById('admin-strings');
+
+  if (root && stringsNode?.textContent) {
+    const s = (JSON.parse(stringsNode.textContent) as Strings);
+    const a = s.admin;
+    const locale = root.dataset.locale === 'en' ? 'en-US' : 'fa-IR';
+    const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
+
+    const apiMessage = (error: unknown): string => {
+      const kind = error instanceof ApiError ? error.kind : 'unexpected';
+      return s.errors[kind] ?? s.errors.unexpected;
+    };
+
+    const money = (value: number) =>
+      value.toLocaleString(locale, { style: 'currency', currency: 'USD' });
+
+    const date = (value: string | null): string => {
+      if (!value) return s.notAvailable;
+      const parsed = new Date(value);
+      if (Number.isNaN(parsed.getTime())) return s.notAvailable;
+      return parsed.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' });
+    };
+
+    const bytes = (value: number) =>
+      `${(value / (1024 * 1024)).toLocaleString(locale, { maximumFractionDigits: 1 })} MB`;
+
+    const methodName = (id: string) => s.methodNames[id] ?? id;
+
+    const setMessage = (id: string, text: string) => {
+      const node = el(id);
+      if (node) node.textContent = text;
+    };
+
+    /** Builds a table cell with text only; no operator input is ever parsed as HTML. */
+    const cell = (text: string, header = false): HTMLTableCellElement => {
+      const node = document.createElement(header ? 'th' : 'td');
+      if (header) node.setAttribute('scope', 'row');
+      node.textContent = text;
+      return node;
+    };
+
+    const pill = (text: string, tone: 'ok' | 'warn' | 'bad' | 'muted'): HTMLTableCellElement => {
+      const node = document.createElement('td');
+      const span = document.createElement('span');
+      span.className = 'pill';
+      span.dataset.tone = tone;
+      span.textContent = text;
+      node.append(span);
+      return node;
+    };
+
+    const smallButton = (label: string, danger = false): HTMLButtonElement => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = danger ? 'btn btn--danger btn--small' : 'btn btn--ghost btn--small';
+      button.textContent = label;
+      return button;
+    };
+
+    /* ---------- Tabs ---------- */
+
+    const TABS = [
+      { tab: 'tab-stats', panel: 'panel-stats', load: () => void loadStats() },
+      { tab: 'tab-users', panel: 'panel-users', load: () => void loadUsers() },
+      { tab: 'tab-orders', panel: 'panel-orders', load: () => void loadOrders() },
+      { tab: 'tab-methods', panel: 'panel-methods', load: () => void loadMethods() },
+      { tab: 'tab-releases', panel: 'panel-releases', load: () => void loadReleases() },
+    ];
+
+    const selectTab = (activeTab: string) => {
+      for (const entry of TABS) {
+        const isActive = entry.tab === activeTab;
+        el(entry.tab)?.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        const panel = el(entry.panel);
+        if (panel) panel.hidden = !isActive;
+        if (isActive) entry.load();
+      }
+    };
+
+    for (const entry of TABS) {
+      el(entry.tab)?.addEventListener('click', () => selectTab(entry.tab));
+    }
+
+    /* ---------- Statistics ---------- */
+
+    async function loadStats() {
+      setMessage('stats-error', '');
+      const grid = el('stat-grid');
+      if (!grid) return;
+      try {
+        const stats = await adminStats();
+        const rows: [string, string][] = [
+          [a.statsUsers, stats.users_total.toLocaleString(locale)],
+          [a.statsVerified, stats.users_verified.toLocaleString(locale)],
+          [a.statsDisabled, stats.users_disabled.toLocaleString(locale)],
+          [a.statsPlus, stats.plus_active.toLocaleString(locale)],
+          [a.statsOrders, stats.orders_total.toLocaleString(locale)],
+          [a.statsPending, stats.orders_pending.toLocaleString(locale)],
+          [a.statsAwaiting, stats.orders_awaiting_review.toLocaleString(locale)],
+          [a.statsPaid, stats.orders_paid.toLocaleString(locale)],
+          [a.statsRevenue, money(stats.revenue_usd)],
+          [a.statsServers, stats.servers_total.toLocaleString(locale)],
+          [a.statsRelease, stats.release_version ?? s.notAvailable],
+        ];
+        grid.replaceChildren();
+        for (const [label, value] of rows) {
+          const box = document.createElement('div');
+          box.className = 'stat';
+          const labelNode = document.createElement('span');
+          labelNode.className = 'stat__label';
+          labelNode.textContent = label;
+          const valueNode = document.createElement('span');
+          valueNode.className = 'stat__value';
+          valueNode.textContent = value;
+          box.append(labelNode, valueNode);
+          grid.append(box);
+        }
+      } catch (error) {
+        setMessage('stats-error', apiMessage(error));
+      }
+    }
+
+    el('stats-refresh')?.addEventListener('click', () => void loadStats());
+
+    /* ---------- Users ---------- */
+
+    const userActions = (user: AdminUser): HTMLTableCellElement => {
+      const container = document.createElement('td');
+      const wrap = document.createElement('div');
+      wrap.className = 'row-actions';
+
+      const run = async (action: () => Promise<unknown>) => {
+        setMessage('users-error', '');
+        setMessage('users-success', '');
+        try {
+          await action();
+          setMessage('users-success', s.save);
+          await loadUsers();
+        } catch (error) {
+          setMessage('users-error', apiMessage(error));
+        }
+      };
+
+      const roleButton = smallButton(user.role === 'admin' ? a.actionMakeUser : a.actionMakeAdmin);
+      roleButton.addEventListener('click', () =>
+        void run(() => adminUpdateUser(user.id, { role: user.role === 'admin' ? 'user' : 'admin' })),
+      );
+
+      const blockButton = smallButton(user.disabled ? a.actionEnable : a.actionDisable);
+      blockButton.addEventListener('click', () =>
+        void run(() => adminUpdateUser(user.id, { disabled: !user.disabled })),
+      );
+
+      const plusButton = smallButton(a.actionGrantPlus);
+      plusButton.addEventListener('click', () =>
+        void run(() => adminUpdateUser(user.id, { grant_plus_days: 30 })),
+      );
+
+      wrap.append(roleButton, blockButton, plusButton);
+
+      if (!user.verified) {
+        const verifyButton = smallButton(a.actionVerify);
+        verifyButton.addEventListener('click', () =>
+          void run(() => adminUpdateUser(user.id, { verified: true })),
+        );
+        wrap.append(verifyButton);
+      }
+
+      const deleteButton = smallButton(a.actionDelete, true);
+      deleteButton.addEventListener('click', () => {
+        if (!window.confirm(a.deleteConfirm)) return;
+        void run(() => adminDeleteUser(user.id));
+      });
+      wrap.append(deleteButton);
+
+      container.append(wrap);
+      return container;
+    };
+
+    async function loadUsers() {
+      setMessage('users-error', '');
+      const search = el<HTMLInputElement>('users-search')?.value ?? '';
+      const body = el<HTMLTableSectionElement>('users-body');
+      const wrap = el('users-wrap');
+      const empty = el('users-empty');
+      if (!body) return;
+      try {
+        const users = await adminUsers(search.trim());
+        body.replaceChildren();
+        if (users.length === 0) {
+          if (empty) empty.hidden = false;
+          if (wrap) wrap.hidden = true;
+          return;
+        }
+        if (empty) empty.hidden = true;
+        for (const user of users) {
+          const row = document.createElement('tr');
+          const email = cell(user.email, true);
+          email.classList.add('mono-wrap');
+          row.append(
+            email,
+            cell(user.username),
+            cell(user.role === 'admin' ? a.actionMakeAdmin : ''),
+            cell(user.plan === 'plus' ? 'Plus' : 'Free'),
+          );
+          row.append(pill(user.verified ? a.yes : a.no, user.verified ? 'ok' : 'warn'));
+          row.append(
+            pill(user.disabled ? a.statusBlocked : a.statusActive, user.disabled ? 'bad' : 'ok'),
+          );
+          row.append(
+            cell(`${user.plus_tenure_days.toLocaleString(locale)}`),
+            cell(user.orders.toLocaleString(locale)),
+            userActions(user),
+          );
+          body.append(row);
+        }
+        if (wrap) wrap.hidden = false;
+      } catch (error) {
+        setMessage('users-error', apiMessage(error));
+      }
+    }
+
+    el<HTMLFormElement>('users-search-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      void loadUsers();
+    });
+
+    /* ---------- Orders ---------- */
+
+    const orderActions = (order: AdminOrder): HTMLTableCellElement => {
+      const container = document.createElement('td');
+      if (order.status !== 'awaiting_review' && order.status !== 'pending') {
+        container.textContent = order.reviewed_by ?? '';
+        return container;
+      }
+
+      const wrap = document.createElement('div');
+      wrap.className = 'row-actions';
+
+      const review = async (approve: boolean) => {
+        setMessage('admin-orders-error', '');
+        setMessage('admin-orders-success', '');
+        const note = window.prompt(a.reviewNoteLabel, '') ?? '';
+        try {
+          await adminReviewOrder(order.id, approve, note, 30);
+          setMessage('admin-orders-success', a.reviewDone);
+          await loadOrders();
+          await loadStats();
+        } catch (error) {
+          setMessage('admin-orders-error', apiMessage(error));
+        }
+      };
+
+      const approveButton = smallButton(a.reviewApprove);
+      approveButton.addEventListener('click', () => void review(true));
+      const rejectButton = smallButton(a.reviewReject, true);
+      rejectButton.addEventListener('click', () => void review(false));
+
+      wrap.append(approveButton, rejectButton);
+      container.append(wrap);
+      return container;
+    };
+
+    async function loadOrders() {
+      setMessage('admin-orders-error', '');
+      const filter = el<HTMLSelectElement>('orders-filter')?.value ?? '';
+      const body = el<HTMLTableSectionElement>('admin-orders-body');
+      const wrap = el('admin-orders-wrap');
+      const empty = el('admin-orders-empty');
+      if (!body) return;
+      try {
+        const orders = await adminOrders(filter);
+        body.replaceChildren();
+        if (orders.length === 0) {
+          if (empty) empty.hidden = false;
+          if (wrap) wrap.hidden = true;
+          return;
+        }
+        if (empty) empty.hidden = true;
+        for (const order of orders) {
+          const row = document.createElement('tr');
+          const buyer = order.username ? `${order.username} · ${order.email}` : order.email;
+          row.append(
+            cell(date(order.created_at), true),
+            cell(buyer),
+            cell(methodName(order.method_id)),
+            cell(money(order.usd_price)),
+            cell(order.card_last4 ?? s.notAvailable),
+            cell(order.reference ?? s.notAvailable),
+          );
+          const tone =
+            order.status === 'paid' ? 'ok' : order.status === 'awaiting_review' ? 'warn' : 'muted';
+          row.append(pill(s.buyStatus[order.status] ?? order.status, tone));
+          row.append(orderActions(order));
+          body.append(row);
+        }
+        if (wrap) wrap.hidden = false;
+      } catch (error) {
+        setMessage('admin-orders-error', apiMessage(error));
+      }
+    }
+
+    el('orders-filter')?.addEventListener('change', () => void loadOrders());
+
+    /* ---------- Payment methods ---------- */
+
+    const methodCard = (method: AdminPaymentMethod): HTMLElement => {
+      const card = document.createElement('div');
+      card.className = 'card account__card';
+
+      const title = document.createElement('h3');
+      title.textContent = methodName(method.id);
+
+      const state = document.createElement('span');
+      state.className = 'pill';
+      state.dataset.tone = method.enabled ? 'ok' : 'muted';
+      state.textContent = method.enabled ? a.methodEnabled : a.methodDisabled;
+      title.append(' ', state);
+
+      if (!method.ready) {
+        const notReady = document.createElement('span');
+        notReady.className = 'pill';
+        notReady.dataset.tone = 'warn';
+        notReady.textContent = a.methodNotReady;
+        title.append(' ', notReady);
+      }
+      card.append(title);
+
+      const form = document.createElement('form');
+      form.noValidate = true;
+
+      const field = (
+        labelText: string,
+        id: string,
+        value: string,
+        multiline = false,
+      ): HTMLElement => {
+        const box = document.createElement('div');
+        box.className = 'field';
+        const label = document.createElement('label');
+        label.htmlFor = id;
+        label.textContent = labelText;
+        const input = multiline
+          ? document.createElement('textarea')
+          : document.createElement('input');
+        input.id = id;
+        input.value = value;
+        if (!multiline) (input as HTMLInputElement).type = 'text';
+        box.append(label, input);
+        return box;
+      };
+
+      form.append(
+        field(a.methodAddressLabel, `method-address-${method.id}`, method.address),
+        field(a.methodNetworkLabel, `method-network-${method.id}`, method.network),
+        field(a.methodInstructionsLabel, `method-instructions-${method.id}`, method.instructions, true),
+      );
+
+      if (method.requires_plus_days > 0) {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.textContent = `${a.methodRequiresPlus}: ${method.requires_plus_days.toLocaleString(locale)}`;
+        form.append(note);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'btn-row';
+
+      const saveButton = document.createElement('button');
+      saveButton.type = 'submit';
+      saveButton.className = 'btn btn--primary btn--small';
+      saveButton.textContent = a.methodSaveCta;
+
+      const toggleButton = smallButton(method.enabled ? a.methodDisabled : a.methodEnabled);
+      toggleButton.addEventListener('click', async () => {
+        setMessage('admin-methods-error', '');
+        setMessage('admin-methods-success', '');
+        try {
+          await adminUpdatePaymentMethod(method.id, { enabled: !method.enabled });
+          setMessage('admin-methods-success', a.methodSaved);
+          await loadMethods();
+        } catch (error) {
+          setMessage('admin-methods-error', apiMessage(error));
+        }
+      });
+
+      actions.append(saveButton, toggleButton);
+      form.append(actions);
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        setMessage('admin-methods-error', '');
+        setMessage('admin-methods-success', '');
+        const address = (document.getElementById(`method-address-${method.id}`) as HTMLInputElement | null)?.value ?? '';
+        const network = (document.getElementById(`method-network-${method.id}`) as HTMLInputElement | null)?.value ?? '';
+        const instructions = (document.getElementById(`method-instructions-${method.id}`) as HTMLTextAreaElement | null)?.value ?? '';
+        try {
+          await adminUpdatePaymentMethod(method.id, { address, network, instructions });
+          setMessage('admin-methods-success', a.methodSaved);
+          await loadMethods();
+        } catch (error) {
+          setMessage('admin-methods-error', apiMessage(error));
+        }
+      });
+
+      card.append(form);
+      return card;
+    };
+
+    async function loadMethods() {
+      setMessage('admin-methods-error', '');
+      const list = el('admin-methods-list');
+      if (!list) return;
+      try {
+        const methods = await adminPaymentMethods();
+        list.replaceChildren();
+        for (const method of methods) list.append(methodCard(method));
+      } catch (error) {
+        setMessage('admin-methods-error', apiMessage(error));
+      }
+    }
+
+    /* ---------- Releases ---------- */
+
+    const renderReleases = (releases: ReleaseInfo[]) => {
+      const body = el<HTMLTableSectionElement>('releases-body');
+      const wrap = el('releases-wrap');
+      const empty = el('releases-empty');
+      if (!body) return;
+      body.replaceChildren();
+      if (releases.length === 0) {
+        if (empty) empty.hidden = false;
+        if (wrap) wrap.hidden = true;
+        return;
+      }
+      if (empty) empty.hidden = true;
+      for (const release of releases) {
+        const row = document.createElement('tr');
+        const sha = cell(release.sha256);
+        sha.classList.add('mono-wrap');
+        row.append(
+          cell(release.version_name, true),
+          cell(release.version_code.toLocaleString(locale)),
+          cell(bytes(release.size_bytes)),
+          sha,
+          cell(date(release.published_at)),
+        );
+        body.append(row);
+      }
+      if (wrap) wrap.hidden = false;
+    };
+
+    async function loadReleases() {
+      try {
+        renderReleases(await adminReleases());
+      } catch (error) {
+        setMessage('release-error', apiMessage(error));
+      }
+    }
+
+    el<HTMLFormElement>('release-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setMessage('release-error', '');
+      setMessage('release-success', '');
+
+      const version = (el<HTMLInputElement>('release-version')?.value ?? '').trim();
+      const code = (el<HTMLInputElement>('release-code')?.value ?? '').trim();
+      const fileInput = el<HTMLInputElement>('release-file');
+      const file = fileInput?.files?.[0];
+
+      if (!version || !code || !file) {
+        setMessage('release-error', a.releaseRequired);
+        return;
+      }
+
+      const versionCode = Number(code);
+      if (!Number.isSafeInteger(versionCode) || versionCode <= 0) {
+        setMessage('release-error', a.releaseCodeInvalid);
+        return;
+      }
+      if (!file.name.toLowerCase().endsWith('.apk')) {
+        setMessage('release-error', a.releaseInvalid);
+        return;
+      }
+
+      const form = new FormData();
+      form.set('version_name', version);
+      form.set('version_code', String(versionCode));
+      form.set('release_notes_fa', el<HTMLTextAreaElement>('release-notes-fa')?.value ?? '');
+      form.set('release_notes_en', el<HTMLTextAreaElement>('release-notes-en')?.value ?? '');
+      form.set('file', file, file.name);
+
+      const button = el<HTMLButtonElement>('release-submit');
+      if (button) {
+        button.disabled = true;
+        button.textContent = a.releaseUploading;
+      }
+      try {
+        await adminUploadRelease(form);
+        setMessage('release-success', a.releaseUploaded);
+        if (fileInput) fileInput.value = '';
+        await loadReleases();
+        await loadStats();
+      } catch (error) {
+        const tooLarge = error instanceof ApiError && error.status === 413;
+        setMessage('release-error', tooLarge ? a.releaseTooLarge : apiMessage(error));
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = a.releaseUploadCta;
+        }
+      }
+    });
+
+    /* ---------- Session ---------- */
+
+    const showPanel = () => {
+      const auth = el('admin-auth');
+      const main = el('admin-main');
+      if (auth) auth.hidden = true;
+      if (main) main.hidden = false;
+      selectTab('tab-stats');
+    };
+
+    el('admin-logout')?.addEventListener('click', () => {
+      setToken(null);
+      const auth = el('admin-auth');
+      const main = el('admin-main');
+      if (main) main.hidden = true;
+      if (auth) auth.hidden = false;
+    });
+
+    el<HTMLFormElement>('admin-login')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const identifier = el<HTMLInputElement>('admin-identifier')?.value ?? '';
+      const password = el<HTMLInputElement>('admin-password')?.value ?? '';
+
+      const identifierError = validateIdentifier(identifier);
+      const passwordError = validatePassword(password);
+      setMessage('admin-identifier-error', identifierError ? s.validation[identifierError] : '');
+      setMessage('admin-password-error', passwordError ? s.validation[passwordError] : '');
+      if (identifierError || passwordError) return;
+
+      const button = el<HTMLButtonElement>('admin-submit');
+      setMessage('admin-error', '');
+      if (button) {
+        button.disabled = true;
+        button.textContent = s.submitting;
+      }
+      try {
+        const auth = await login(identifier.trim(), password);
+        setToken(auth.token);
+        // The role in the response is only a hint for the UI; every admin call is
+        // authorized again on the backend against the database.
+        if (auth.role !== 'admin') {
+          setToken(null);
+          setMessage('admin-error', a.signInDenied);
+          return;
+        }
+        showPanel();
+      } catch (error) {
+        setMessage('admin-error', apiMessage(error));
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = a.signInCta;
+        }
+      }
+    });
+  }
+</script>

@@ -1,0 +1,188 @@
+/*
+ * MoonGate design tokens and base styles.
+ *
+ * Palette comes from WEBSITE_BUILDER_PROMPT.md and matches the Android app.
+ * Layout is written logically (inline-start/end, margin-inline) so the same CSS
+ * serves RTL Persian and LTR English with no mirrored overrides.
+ */
+
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Vazirmatn';
+  src: url('/fonts/Vazirmatn-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  color-scheme: light;
+
+  /* Surfaces — white base with the app's violet mixed in at low strength. */
+  --bg: #ffffff;
+  --bg-deep: #f5f1ff;
+  --surface: #faf8ff;
+  --surface-2: #f2ecff;
+  --border: #6d28d926;
+  --border-strong: #6d28d959;
+
+  /* Accents */
+  --accent: #6d28d9;
+  --accent-soft: #6d28d914;
+  --accent-strong: #5b21b6;
+  --success: #047857;
+  --warning: #a16207;
+  --error: #b91c1c;
+  --purple: #7c3aed;
+
+  /* Text — every pair below clears WCAG AA against --bg and --surface. */
+  --text: #1c1730;
+  --text-muted: #4b4363;
+  --text-faint: #5c5474;
+  --on-accent: #ffffff;
+
+  /* Type scale */
+  --font-sans: 'Vazirmatn', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', 'Consolas', monospace;
+  --step--1: clamp(0.82rem, 0.79rem + 0.15vw, 0.9rem);
+  --step-0: clamp(0.98rem, 0.95rem + 0.2vw, 1.06rem);
+  --step-1: clamp(1.14rem, 1.06rem + 0.4vw, 1.32rem);
+  --step-2: clamp(1.36rem, 1.2rem + 0.75vw, 1.72rem);
+  --step-3: clamp(1.6rem, 1.32rem + 1.3vw, 2.25rem);
+  --step-4: clamp(2rem, 1.5rem + 2.4vw, 3.2rem);
+
+  /* Spacing and shape */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --space-7: 3rem;
+  --space-8: 4.5rem;
+  --radius: 14px;
+  --radius-lg: 22px;
+  --radius-pill: 999px;
+  --shell: 1140px;
+  --header-height: 4rem;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  font-size: var(--step-0);
+  line-height: 1.85;
+  color: var(--text);
+  background-color: var(--bg);
+  /* Static gradients only — no animated background work on scroll. */
+  background-image:
+    radial-gradient(58rem 34rem at 82% -8%, #7c3aed14, transparent 62%),
+    radial-gradient(46rem 30rem at 6% 8%, #a78bfa1a, transparent 60%);
+  background-repeat: no-repeat;
+  background-attachment: scroll;
+}
+
+/* Latin runs inside Persian text keep their own font metrics. */
+:lang(fa) code,
+:lang(fa) kbd,
+:lang(fa) samp {
+  font-family: var(--font-mono);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0 0 var(--space-4);
+  line-height: 1.25;
+  font-weight: 700;
+  text-wrap: balance;
+}
+
+h1 {
+  font-size: var(--step-4);
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: var(--step-3);
+}
+h3 {
+  font-size: var(--step-1);
+}
+
+p {
+  margin: 0 0 var(--space-4);
+  text-wrap: pretty;
+}
+
+ul,
+ol {
+  margin: 0 0 var(--space-4);
+  padding-inline-start: 1.35em;
+}
+
+li + li {
+  margin-top: var(--space-2);
+}
+
+a {
+  color: var(--accent-strong);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.22em;
+}
+
+a:hover {
+  color: var(--text);
+}
+img,
+svg {
+  max-width: 100%;
+  height: auto;
+}
+
+code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  direction: ltr;
+  unicode-bidi: isolate;
+}
+
+:focus-visible {
+  outline: 3px solid var(--accent-strong);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

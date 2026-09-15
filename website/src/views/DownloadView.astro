@@ -1,0 +1,286 @@
+---
+/**
+ * Download page body.
+ *
+ * The page is statically built, so it renders the "not published yet" state
+ * first and then asks `GET /v1/releases/current` for the build the administrator
+ * uploaded. If that call fails, or no build has been published, the placeholder
+ * stays — nothing on this page is invented: version, size and checksum render
+ * only when the backend actually returns them.
+ *
+ * `src/data/release.ts` remains the fallback for a deployment without a backend.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+import {
+  ANDROID_REQUIREMENTS,
+  CURRENT_RELEASE,
+  formatBytes,
+  hasPublishedBuild,
+} from '../data/release';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+const numberLocale = locale === 'fa' ? 'fa-IR' : 'en-US';
+
+const release = CURRENT_RELEASE;
+const published = hasPublishedBuild(release);
+const size = formatBytes(release.sizeBytes, locale);
+
+const publishedOn = release.publishedOn
+  ? new Date(`${release.publishedOn}T00:00:00Z`).toLocaleDateString(numberLocale, {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    })
+  : null;
+
+/** Rows the backend can fill in; each carries the id its value cell owns. */
+const dynamicRows = [
+  { id: 'rel-version', label: t.download.versionLabel, value: release.versionName },
+  {
+    id: 'rel-code',
+    label: t.download.versionCodeLabel,
+    value: release.versionCode?.toLocaleString(numberLocale) ?? null,
+  },
+  { id: 'rel-size', label: t.download.sizeLabel, value: size },
+  { id: 'rel-published', label: t.download.publishedLabel, value: publishedOn },
+];
+
+/** Fixed rows: read from the Gradle configuration, not from the release row. */
+const staticRows = [
+  {
+    label: t.download.minAndroidLabel,
+    value: `${ANDROID_REQUIREMENTS.minAndroidVersion} (API ${ANDROID_REQUIREMENTS.minSdk.toLocaleString(numberLocale)})`,
+  },
+  {
+    label: t.download.targetAndroidLabel,
+    value: `${ANDROID_REQUIREMENTS.targetAndroidVersion} (API ${ANDROID_REQUIREMENTS.targetSdk.toLocaleString(numberLocale)})`,
+  },
+  { label: t.download.abiLabel, value: t.download.abiUniversal },
+];
+
+const fileName = release.versionName ? `MoonGate-${release.versionName}.apk` : 'MoonGate.apk';
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.download.heading}</h1>
+    <p>{t.download.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight" id="download" data-locale={locale}>
+  <div class="shell">
+    <article class="card">
+      <h2>{t.download.cardTitle}</h2>
+
+      <p class="muted" id="rel-loading">{t.download.loading}</p>
+      <p class="field__error" id="rel-error" role="alert" hidden></p>
+
+      <dl class="datalist">
+        {
+          dynamicRows.map((row) => (
+            <div id={`${row.id}-row`} hidden={row.value === null}>
+              <dt>{row.label}</dt>
+              <dd id={row.id}>{row.value}</dd>
+            </div>
+          ))
+        }
+        {
+          staticRows.map((row) => (
+            <div>
+              <dt>{row.label}</dt>
+              <dd>{row.value}</dd>
+            </div>
+          ))
+        }
+        <div id="rel-sha-row" hidden={release.sha256 === null}>
+          <dt>{t.download.sha256Label}</dt>
+          <dd class="mono-wrap" id="rel-sha">{release.sha256}</dd>
+        </div>
+      </dl>
+
+      <div class="btn-row download__cta">
+        <a class="btn btn--primary" id="rel-download" href={release.downloadUrl ?? '#'} download hidden={!published}>
+          {t.download.downloadButton}
+        </a>
+        <span class="btn btn--primary" id="rel-unavailable" aria-disabled="true" role="link" hidden={published}>
+          {t.download.unavailableButton}
+        </span>
+      </div>
+    </article>
+  </div>
+</section>
+
+<section class="section section--tight" id="rel-unavailable-note" hidden={published}>
+  <div class="shell">
+    <div class="note note--warning">
+      <h3>{t.download.unavailableTitle}</h3>
+      <p>{t.download.unavailableBody}</p>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{t.download.releaseNotesTitle}</h2>
+    </div>
+    <ul class="ticks" id="rel-notes" hidden={release.releaseNotes.length === 0}>
+      {release.releaseNotes.map((note) => <li>{note[locale]}</li>)}
+    </ul>
+    <p class="muted" id="rel-notes-empty" hidden={release.releaseNotes.length > 0}>
+      {t.download.noReleaseNotes}
+    </p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{t.download.verifyTitle}</h2>
+      <p>{t.download.verifyLead}</p>
+    </div>
+
+    <div class="split">
+      <div>
+        <h3 id="verify-windows-title">{t.download.verifyWindows}</h3>
+        {/*
+          The block scrolls horizontally on a narrow screen, so it has to be
+          reachable by keyboard: a scrollable region that cannot be focused is
+          unusable without a pointer (axe `scrollable-region-focusable`).
+        */}
+        <pre
+          class="code-block"
+          tabindex="0"
+          role="group"
+          aria-labelledby="verify-windows-title"
+        ><code>Get-FileHash -Algorithm SHA256 .\<span id="rel-file-win">{fileName}</span></code></pre>
+      </div>
+      <div>
+        <h3 id="verify-linux-title">{t.download.verifyLinux}</h3>
+        <pre
+          class="code-block"
+          tabindex="0"
+          role="group"
+          aria-labelledby="verify-linux-title"
+        ><code>shasum -a 256 <span id="rel-file-nix">{fileName}</span></code></pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <div class="note">
+      <h3>{t.download.androidNoteTitle}</h3>
+      <p>{t.download.androidNoteBody}</p>
+    </div>
+  </div>
+</section>
+
+<script type="application/json" id="download-strings" set:html={JSON.stringify({
+  fetchError: t.download.fetchError,
+})} />
+
+<script>
+  import { currentRelease, ApiError } from '../lib/api';
+  import { formatBytes } from '../data/release';
+
+  const root = document.getElementById('download');
+  const stringsNode = document.getElementById('download-strings');
+
+  if (root && stringsNode?.textContent) {
+    const strings = JSON.parse(stringsNode.textContent) as { fetchError: string };
+    const isFa = root.dataset.locale !== 'en';
+    const numberLocale = isFa ? 'fa-IR' : 'en-US';
+
+    const el = (id: string) => document.getElementById(id);
+
+    /** Fills a row's value and reveals it; an absent value keeps the row hidden. */
+    const setRow = (id: string, value: string | null) => {
+      const cell = el(id);
+      const row = el(`${id}-row`);
+      if (cell) cell.textContent = value ?? '';
+      if (row) row.hidden = value === null;
+    };
+
+    const finish = (message: string | null) => {
+      const loading = el('rel-loading');
+      if (loading) loading.hidden = true;
+      const errorNode = el('rel-error');
+      if (errorNode && message !== null) {
+        errorNode.textContent = message;
+        errorNode.hidden = false;
+      }
+    };
+
+    void (async () => {
+      try {
+        const info = await currentRelease();
+
+        setRow('rel-version', info.version_name || null);
+        setRow('rel-code', info.version_code ? info.version_code.toLocaleString(numberLocale) : null);
+        setRow('rel-size', formatBytes(info.size_bytes, isFa ? 'fa' : 'en'));
+        setRow(
+          'rel-published',
+          info.published_at
+            ? new Date(info.published_at).toLocaleDateString(numberLocale, {
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })
+            : null,
+        );
+        setRow('rel-sha', info.sha256 || null);
+
+        const link = el('rel-download') as HTMLAnchorElement | null;
+        if (link && info.download_url) {
+          // Same-origin path from the backend; assigning it to `href` keeps the
+          // browser's own URL parsing rather than building a string here.
+          link.href = info.download_url;
+          link.hidden = false;
+        }
+        const placeholder = el('rel-unavailable');
+        if (placeholder && info.download_url) placeholder.hidden = true;
+        const note = el('rel-unavailable-note');
+        if (note && info.download_url) note.hidden = true;
+
+        const fileName = info.file_name || 'MoonGate.apk';
+        for (const id of ['rel-file-win', 'rel-file-nix']) {
+          const node = el(id);
+          if (node) node.textContent = fileName;
+        }
+
+        const notes = isFa ? info.release_notes_fa : info.release_notes_en;
+        const lines = notes.split('\n').map((line) => line.trim()).filter(Boolean);
+        const list = el('rel-notes');
+        const empty = el('rel-notes-empty');
+        if (list && lines.length > 0) {
+          list.replaceChildren();
+          for (const line of lines) {
+            const item = document.createElement('li');
+            // textContent: release notes are operator-supplied text, never HTML.
+            item.textContent = line;
+            list.append(item);
+          }
+          list.hidden = false;
+          if (empty) empty.hidden = true;
+        }
+
+        finish(null);
+      } catch (error) {
+        // 404 is the normal answer before the first upload: the page already
+        // shows the "not published yet" state, so that is not an error.
+        const missing = error instanceof ApiError && error.kind === 'notFound';
+        finish(missing ? null : strings.fetchError);
+      }
+    })();
+  }
+</script>

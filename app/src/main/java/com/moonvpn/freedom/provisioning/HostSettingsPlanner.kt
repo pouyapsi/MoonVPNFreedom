@@ -12,25 +12,33 @@ data class HostSetting(
 )
 
 object HostSettingsPlanner {
+    private const val REALITY_COVER_SNI = "www.cloudflare.com"
+
     fun create(domain: String, choices: List<InboundChoice>): List<HostSetting> =
         choices.map { choice ->
             val tls = choice.protocol.needsTls
+            val reality = choice.protocol == TunnelProtocol.VLESS_REALITY
             HostSetting(
                 protocol = choice.protocol,
                 address = domain,
                 port = choice.port,
-                sni = domain.takeIf { tls || choice.protocol == TunnelProtocol.VLESS_REALITY },
+                sni = when {
+                    reality -> REALITY_COVER_SNI
+                    tls -> domain
+                    else -> null
+                },
                 host = domain.takeIf { choice.protocol in setOf(
+                    TunnelProtocol.VLESS_WEBSOCKET,
                     TunnelProtocol.VLESS_XHTTP,
                     TunnelProtocol.VMESS_WEBSOCKET
                 ) },
                 security = when {
-                    choice.protocol == TunnelProtocol.VLESS_REALITY -> "reality"
+                    reality -> "inbound_default"
                     tls -> "tls"
                     else -> "none"
                 },
                 alpn = if (tls) listOf("h2", "http/1.1") else emptyList(),
-                fingerprint = "chrome".takeIf { tls || choice.protocol == TunnelProtocol.VLESS_REALITY }
+                fingerprint = "chrome".takeIf { tls || reality }
             )
         }
 }

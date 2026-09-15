@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import AccountView from '../views/AccountView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout
+  locale="fa"
+  slug="account"
+  title={t.account.title}
+  description={t.account.description}
+>
+  <AccountView locale="fa" />
+</BaseLayout>

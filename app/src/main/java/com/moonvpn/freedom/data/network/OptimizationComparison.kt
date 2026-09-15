@@ -6,6 +6,8 @@ data class OptimizationComparison(
     val latencyChangePercent: Double?,
     val jitterChangePercent: Double?,
     val packetLossChangePercent: Double?,
+    val downloadChangePercent: Double?,
+    val uploadChangePercent: Double?,
     val scoreChange: Double,
     val improved: Boolean
 )

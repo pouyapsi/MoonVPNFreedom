@@ -1,0 +1,11 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import LegalView from '../../views/LegalView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout locale="en" slug="terms" title={t.terms.title} description={t.terms.description}>
+  <LegalView locale="en" page="terms" />
+</BaseLayout>

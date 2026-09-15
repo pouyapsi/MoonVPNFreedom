@@ -1,0 +1,54 @@
+---
+/**
+ * Contact page body: the support address, what to include in a report, and a
+ * standing warning not to send credentials.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+import { SUPPORT_EMAIL } from '../data/site';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.contact.heading}</h1>
+    <p>{t.contact.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <article class="card">
+      <h2>{t.contact.emailLabel}</h2>
+      <p class="contact__address mono-wrap">{SUPPORT_EMAIL}</p>
+      <div class="btn-row">
+        <a class="btn btn--primary" href={`mailto:${SUPPORT_EMAIL}`}>
+          {t.contact.emailCta}
+        </a>
+      </div>
+      <p class="muted">{t.contact.responseNote}</p>
+    </article>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell split">
+    <div>
+      <h2>{t.contact.includeTitle}</h2>
+      <ul class="ticks">
+        {t.contact.includeItems.map((item) => <li>{item}</li>)}
+      </ul>
+    </div>
+
+    <div class="note note--error">
+      <h3>{t.contact.warningTitle}</h3>
+      <p>{t.contact.warningBody}</p>
+    </div>
+  </div>
+</section>

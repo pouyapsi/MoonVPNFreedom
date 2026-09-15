@@ -22,12 +22,12 @@ import androidx.navigation.NavController
 import com.moonvpn.freedom.installer.PanelType
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
-import com.moonvpn.freedom.migration.MigrationCatalog
 
 @Composable
 fun MigrationSelectionScreen(navController: NavController) {
     var source by remember { mutableStateOf<PanelType?>(null) }
     var target by remember { mutableStateOf<PanelType?>(null) }
+    val sourcePanels = OfficialMigrationPanelOptions.sources
 
     Column(
         modifier = Modifier
@@ -42,11 +42,11 @@ fun MigrationSelectionScreen(navController: NavController) {
             style = MaterialTheme.typography.headlineSmall
         )
         Text("پنل مبدأ")
-        PanelType.entries.forEach { panel ->
+        sourcePanels.forEach { panel ->
             OutlinedButton(
                 onClick = {
                     source = panel
-                    if (target == panel) target = null
+                    if (target !in OfficialMigrationPanelOptions.targetsFor(panel)) target = null
                 },
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -64,10 +64,7 @@ fun MigrationSelectionScreen(navController: NavController) {
             text = "پنل مقصد",
             modifier = Modifier.padding(top = 12.dp)
         )
-        PanelType.entries
-            .filter { candidate ->
-                source != null && MigrationCatalog.route(source!!, candidate) != null
-            }
+        OfficialMigrationPanelOptions.targetsFor(source)
             .forEach { panel ->
                 OutlinedButton(
                     onClick = { target = panel },
@@ -99,9 +96,7 @@ fun MigrationSelectionScreen(navController: NavController) {
             Text("ادامه برای بارگذاری پشتیبان")
         }
 
-        if (source != null &&
-            PanelType.entries.none { MigrationCatalog.route(source!!, it) != null }
-        ) {
+        if (source != null && !OfficialMigrationPanelOptions.hasTargets(source!!)) {
             Text(
                 "برای این پنل مبدأ مسیر مهاجرت رسمی و قابل‌اعتماد پیدا نشد.",
                 color = MaterialTheme.colorScheme.error

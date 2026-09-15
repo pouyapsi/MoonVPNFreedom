@@ -10,7 +10,7 @@ class OptimizationBenchmarkRunner(
         OptimizationComparisonEngine()
 ) {
 
-    fun compare(
+    suspend fun compare(
         server: ServerConnectionInfo,
         before: NetworkBenchmarkResult,
         rounds: Int = 3

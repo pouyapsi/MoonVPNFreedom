@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MoonGate</string>
+    <string name="app_slogan">人人享有自由互联网</string>
+    <string name="freedom_for_everyone">人人享有自由互联网</string>
+    <string name="choose_language">选择语言</string>
+    <string name="choose_plan">选择方案</string>
+    <string name="free">免费</string>
+    <string name="plus">Plus</string>
+    <string name="plan_free_title">免费</string>
+    <string name="plan_free_desc">一个经过测试和优化的 VPN 连接。</string>
+    <string name="plan_free_limit">有效期七天，不限制 IP</string>
+    <string name="btn_start_free">免费开始</string>
+    <string name="plan_plus_title">Plus</string>
+    <string name="plan_plus_desc">完整的服务器管理和高级功能。</string>
+    <string name="btn_upgrade_plus">Plus — 每 30 天 4 GRAM（Toncoin）</string>
+    <string name="server_setup_title">服务器设置</string>
+    <string name="server_ip_label">服务器 IP 地址</string>
+    <string name="ssh_user_label">SSH 用户名</string>
+    <string name="ssh_port_label">SSH 端口</string>
+    <string name="ssh_password_label">SSH 密码</string>
+    <string name="domain_label">域名</string>
+    <string name="email_label">电子邮箱</string>
+    <string name="btn_connect_and_install">连接并安装</string>
+</resources>

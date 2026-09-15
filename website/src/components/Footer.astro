@@ -1,0 +1,66 @@
+---
+/**
+ * Footer: three link columns driven by the route table, the support address,
+ * and the standing disclaimer that MoonGate is not a VPN service.
+ *
+ * Columns come from `footerRoutes()`, so a page added to `ROUTES` appears here
+ * automatically and cannot silently drop out of the sitemap or link check.
+ */
+import { dictionary } from '../i18n';
+import { localizePath, type Locale } from '../i18n/locales';
+import { footerRoutes } from '../data/routes';
+import { SUPPORT_EMAIL } from '../data/site';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+
+const columns = [
+  { heading: t.footer.productHeading, routes: footerRoutes('product') },
+  { heading: t.footer.supportHeading, routes: footerRoutes('support') },
+  { heading: t.footer.legalHeading, routes: footerRoutes('legal') },
+];
+
+const year = new Date().getFullYear();
+const yearLabel = year.toLocaleString(locale === 'fa' ? 'fa-IR' : 'en-US', {
+  useGrouping: false,
+});
+---
+
+<footer class="site-footer">
+  <div class="shell">
+    <nav class="site-footer__grid" aria-label={t.common.footerNavLabel}>
+      {
+        columns.map((column) => (
+          <div>
+            <h2>{column.heading}</h2>
+            <ul>
+              {column.routes.map((route) => (
+                <li>
+                  <a href={localizePath(locale, route.slug)}>{t.nav[route.navKey]}</a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+
+      <div>
+        <h2>{t.contact.emailLabel}</h2>
+        <ul>
+          <li>
+            <a class="mono-wrap" href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>
+          </li>
+        </ul>
+      </div>
+    </nav>
+
+    <div class="site-footer__legal">
+      <p>{t.footer.disclaimer}</p>
+      <p>© {yearLabel} {t.common.brand}. {t.footer.rights}</p>
+    </div>
+  </div>
+</footer>

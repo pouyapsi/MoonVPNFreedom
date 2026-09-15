@@ -3,8 +3,8 @@ package com.moonvpn.freedom.feature.setup
 import com.moonvpn.freedom.data.license.PlanType
 import com.moonvpn.freedom.installer.PanelType
 import com.moonvpn.freedom.provisioning.InboundChoice
-import com.moonvpn.freedom.provisioning.IranInboundRecommender
 import com.moonvpn.freedom.provisioning.SecurePortAllocator
+import com.moonvpn.freedom.provisioning.TunnelProtocol
 
 enum class SetupMode {
     FRESH_INSTALL,
@@ -33,7 +33,9 @@ object SetupFlowRepository {
     }
 
     fun startFreeInstall() {
-        val protocol = IranInboundRecommender.recommend(PanelType.MARZBAN).first()
+        // Iran free plan: one VLESS WebSocket/TLS inbound. Keep the Plus
+        // recommendation list unchanged; this choice is intentionally free-only.
+        val protocol = TunnelProtocol.VLESS_WEBSOCKET
         val port = SecurePortAllocator.allocate(1, emptySet()).single()
         state = SetupFlowState(
             plan = PlanType.FREE,

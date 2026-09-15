@@ -1,0 +1,17 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import NotFoundView from '../views/NotFoundView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout
+  locale="fa"
+  slug="404"
+  title={t.notFound.title}
+  description={t.notFound.description}
+  noindex
+>
+  <NotFoundView locale="fa" />
+</BaseLayout>

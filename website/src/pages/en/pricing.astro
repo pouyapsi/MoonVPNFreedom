@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PricingView from '../../views/PricingView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout
+  locale="en"
+  slug="pricing"
+  title={t.pricing.title}
+  description={t.pricing.description}
+>
+  <PricingView locale="en" />
+</BaseLayout>

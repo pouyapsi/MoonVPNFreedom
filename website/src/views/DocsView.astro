@@ -1,0 +1,77 @@
+---
+/**
+ * Docs & FAQ page body.
+ *
+ * Sections and questions both come from the dictionary, so the two locales stay
+ * structurally identical (tests/i18n.test.ts checks array lengths). The FAQ uses
+ * native `<details>` so it works with JavaScript disabled.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.docs.heading}</h1>
+    <p>{t.docs.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <nav class="toc" aria-labelledby="toc-title">
+      <h2 class="toc__title" id="toc-title">{t.docs.tocTitle}</h2>
+      <ul>
+        {
+          t.docs.sections.map((section) => (
+            <li>
+              <a href={`#${section.id}`}>{section.title}</a>
+            </li>
+          ))
+        }
+        <li><a href="#faq">{t.docs.faqHeading}</a></li>
+      </ul>
+    </nav>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell prose">
+    {
+      t.docs.sections.map((section) => (
+        <article class="doc-section" id={section.id}>
+          <h2>{section.title}</h2>
+          <p>{section.intro}</p>
+          <ul class="ticks">
+            {section.items.map((item) => (
+              <li>{item}</li>
+            ))}
+          </ul>
+        </article>
+      ))
+    }
+  </div>
+</section>
+
+<section class="section" id="faq">
+  <div class="shell prose">
+    <h2>{t.docs.faqHeading}</h2>
+    <div class="faq">
+      {
+        t.docs.faq.map((entry) => (
+          <details class="faq__item">
+            <summary>{entry.question}</summary>
+            <p>{entry.answer}</p>
+          </details>
+        ))
+      }
+    </div>
+  </div>
+</section>

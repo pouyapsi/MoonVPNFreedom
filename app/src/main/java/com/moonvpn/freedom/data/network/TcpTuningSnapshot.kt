@@ -5,6 +5,7 @@ data class TcpTuningSnapshot(
     val qdisc: String?,
     val persistentConfigExisted: Boolean = false,
     val persistentConfigBase64: String? = null,
+    val activeQdiscSnapshotBase64: String? = null,
     val capturedAt: Long =
         System.currentTimeMillis()
 )

@@ -56,7 +56,7 @@ fun PlusPaymentRoute(
             .padding(24.dp),
         verticalArrangement = Arrangement.Center
     ) {
-        Text("Moon VPN Freedom Plus")
+        Text("MoonGate Plus")
 
         Text(
             text = localText(

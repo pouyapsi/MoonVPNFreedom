@@ -24,11 +24,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.data.repository.ServerRepository
+import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.installer.PanelInstallerRegistry
 import com.moonvpn.freedom.migration.BackupInspector
 import com.moonvpn.freedom.migration.BackupInspection
 import com.moonvpn.freedom.migration.BackupKind
 import com.moonvpn.freedom.migration.MigrationCatalog
+import com.moonvpn.freedom.migration.MigrationBackupUploadService
 import com.moonvpn.freedom.migration.MigrationInput
 import com.moonvpn.freedom.migration.MigrationRepository
 import com.moonvpn.freedom.migration.SelectedBackup
@@ -68,12 +70,42 @@ fun BackupUploadScreen(navController: NavController) {
             validSelection = false
         } else {
             val panelMatches = inspection.detectedPanel == null || inspection.detectedPanel == source
-            validSelection = inspection.valid && panelMatches
+            validSelection = false
             message = if (!panelMatches) {
                 "این Backup متعلق به ${inspection.detectedPanel} است، نه $source."
-            } else inspection.message
-            if (validSelection) {
-                MigrationRepository.select(SelectedBackup(uri.toString(), inspection))
+            } else if (!inspection.valid || inspection.kind !in setOf(BackupKind.SQLITE, BackupKind.TAR_GZIP)) {
+                inspection.message
+            } else {
+                "Backup معتبر است؛ در حال انتقال امن به سرور…"
+            }
+            if (inspection.valid && panelMatches &&
+                inspection.kind in setOf(BackupKind.SQLITE, BackupKind.TAR_GZIP)
+            ) {
+                busy = true
+                scope.launch {
+                    val saved = ServerRepository.getServer()
+                    runCatching {
+                        requireNotNull(saved) { "ابتدا اطلاعات سرور را ذخیره کنید." }
+                        val connection = ServerConnectionInfo(
+                            saved.ip, saved.sshPort, saved.sshUsername, saved.sshPassword,
+                            saved.domain, saved.sslEmail, saved.panelUsername, saved.panelPassword
+                        )
+                        val remote = resolver.openInputStream(uri)?.use { stream ->
+                            MigrationBackupUploadService().upload(connection, stream, inspection.kind)
+                        } ?: error("فایل Backup قابل خواندن نیست.")
+                        MigrationRepository.select(
+                            SelectedBackup(uri.toString(), inspection, remotePath = remote)
+                        )
+                        remote
+                    }.onSuccess { remote ->
+                        validSelection = true
+                        message = "Backup اعتبارسنجی و روی سرور محافظت شد: $remote"
+                    }.onFailure { error ->
+                        validSelection = false
+                        message = error.message ?: "انتقال Backup ناموفق بود."
+                    }
+                    busy = false
+                }
             }
         }
     }

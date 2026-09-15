@@ -16,7 +16,8 @@ data class DeliveryRequest(
     val selectedPath: ConnectionPath,
     val healthChecks: List<HealthCheck>,
     val subscriptionTest: SubscriptionTestResult,
-    val freeValidityDays: Long? = null
+    val freeValidityDays: Long? = null,
+    val subscriptionUrl: String = ""
 )
 
 object DeliveryGate {
@@ -32,11 +33,21 @@ object DeliveryGate {
             require(request.panel == FreePlanPolicy.PANEL)
             require(request.inbounds.size == FreePlanPolicy.MAX_INBOUNDS)
             require(request.freeValidityDays in 1..FreePlanPolicy.VALIDITY_DAYS)
+            require(request.subscriptionUrl.startsWith("https://")) {
+                "Free delivery requires the verified seven-day subscription URL."
+            }
         }
         return DeliveryReport(
-            request.panel, request.panelUrl, request.panelUsername, request.panelPassword,
-            request.inbounds, request.selectedPath, request.healthChecks,
-            request.subscriptionTest.deleted, ready = true
+            panel = request.panel,
+            panelUrl = request.panelUrl,
+            panelUsername = request.panelUsername,
+            panelPassword = request.panelPassword,
+            inbounds = request.inbounds,
+            selectedPath = request.selectedPath,
+            healthChecks = request.healthChecks,
+            testUserDeleted = request.subscriptionTest.deleted,
+            ready = true,
+            subscriptionUrl = request.subscriptionUrl
         )
     }
 }

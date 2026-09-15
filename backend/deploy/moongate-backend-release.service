@@ -1,0 +1,30 @@
+[Unit]
+Description=MoonGate backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=moongate
+Group=moongate
+UMask=0077
+EnvironmentFile=/etc/moongate-backend/backend.env
+WorkingDirectory=/opt/moongate-backend/current
+ExecStart=/opt/moongate-backend/venv/bin/uvicorn moonvpn_backend.main:app --host 127.0.0.1 --port 9080 --workers 1 --no-access-log
+Restart=on-failure
+RestartSec=5
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/moongate-backend
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

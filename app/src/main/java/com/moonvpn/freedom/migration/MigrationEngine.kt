@@ -4,6 +4,7 @@ import com.moonvpn.freedom.data.network.SshCommandExecutor
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.installer.PanelOperationResult
 import com.moonvpn.freedom.installer.PanelType
+import com.moonvpn.freedom.installer.panels.pasarguard.PasarGuardMigrationRecovery
 
 class MigrationEngine(
     private val executor: SshCommandExecutor = SshCommandExecutor()
@@ -36,10 +37,10 @@ class MigrationEngine(
             if (!remote.matches(Regex("^/var/backups/moonvpn/[A-Za-z0-9._/-]+$"))) {
                 return PanelOperationResult(false, "Remote backup path failed validation.")
             }
-            if (selected.inspection.kind != BackupKind.SQLITE) {
+            if (selected.inspection.kind !in setOf(BackupKind.SQLITE, BackupKind.TAR_GZIP)) {
                 return PanelOperationResult(
                     false,
-                    "Automated Marzban to PasarGuard import currently requires the SQLite database file."
+                    "Marzban migration requires its SQLite database or a MoonGate server-side tar.gz backup."
                 )
             }
             val panelUsername = server.panelUsername?.takeIf(String::isNotBlank)
@@ -58,17 +59,41 @@ class MigrationEngine(
                     export MOON_PG_OWNER="${'$'}panel_username"
                     export MOON_PG_PASSWORD="${'$'}panel_password"
                     export MOON_PG_DOMAIN="${'$'}public_domain"
+                    moon_stage="migration backup validation"
+                    trap 'moon_code=${'$'}?; printf "MoonVPN migration stage %s failed (exit %s, line %s).\n" \
+                      "${'$'}moon_stage" "${'$'}moon_code" "${'$'}LINENO" >&2' ERR
                     test -f "$remote"
                     test -d /var/lib/pasarguard
-                    test "$(head -c 16 "$remote")" = "SQLite format 3"
                     mkdir -p /var/backups/moonvpn
                     stamp=${'$'}(date -u +%Y%m%dT%H%M%SZ)
+                    source_db="/var/backups/moonvpn/marzban-migration-source-${'$'}stamp.sqlite3"
+                    case "${selected.inspection.kind.name}" in
+                      SQLITE)
+                        install -m 600 "$remote" "${'$'}source_db"
+                        ;;
+                      TAR_GZIP)
+                        member=${'$'}(tar -tzf "$remote" | sed 's#^\./##' | \
+                          grep -E '^var/lib/marzban/moongate-migration\.sqlite3${'$'}' | head -n1 || true)
+                        if [ -z "${'$'}member" ]; then
+                          member=${'$'}(tar -tzf "$remote" | sed 's#^\./##' | \
+                            grep -E '^(var/lib/marzban/db\.sqlite3|opt/marzban/[^/]*db\.sqlite3)${'$'}' | head -n1 || true)
+                        fi
+                        [ -n "${'$'}member" ] || {
+                          printf 'The Marzban archive does not contain its SQLite database.\n' >&2
+                          exit 2
+                        }
+                        tar -xOzf "$remote" "${'$'}member" > "${'$'}source_db"
+                        chmod 600 "${'$'}source_db"
+                        ;;
+                      *) exit 2 ;;
+                    esac
+                    test "${'$'}(head -c 16 "${'$'}source_db")" = "SQLite format 3"
                     destination_backup="/var/backups/moonvpn/pasarguard-before-migration-${'$'}stamp.sqlite3"
                     cp -a /var/lib/pasarguard/db.sqlite3 "${'$'}destination_backup"
                     chmod 600 "${'$'}destination_backup"
                     sha256sum "${'$'}destination_backup" > "${'$'}destination_backup.sha256"
 
-                    source_users=${'$'}(python3 - "$remote" <<'PY'
+                    source_users=${'$'}(python3 - "${'$'}source_db" <<'PY'
                     import sqlite3, sys
                     db = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
                     required = {"admins", "users", "hosts", "inbounds", "alembic_version"}
@@ -81,25 +106,42 @@ class MigrationEngine(
                     )
 
                     restore_destination() {
+                      printf 'MoonVPN migration stage %s failed; restoring the protected PasarGuard database.\n' \
+                        "${'$'}moon_stage" >&2
                       cd /opt/pasarguard && docker compose down >/dev/null 2>&1 || true
                       cp -a "${'$'}destination_backup" /var/lib/pasarguard/db.sqlite3
                       cd /opt/pasarguard && docker compose up -d >/dev/null 2>&1 || true
                     }
                     trap restore_destination ERR
 
+                    ${PasarGuardMigrationRecovery.shellFunction.prependIndent("                    ")}
+
+                    moon_stage="Marzban database upgrade"
                     systemctl stop pg-node-service 2>/dev/null || true
                     docker stop node >/dev/null 2>&1 || true
                     cd /opt/pasarguard
                     docker compose down
-                    install -m 600 "$remote" /var/lib/pasarguard/db.sqlite3
+                    install -m 600 "${'$'}source_db" /var/lib/pasarguard/db.sqlite3
                     docker compose up -d
 
-                    for attempt in ${'$'}(seq 1 60); do
+                    for attempt in ${'$'}(seq 1 180); do
                       curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1 && break
                       sleep 2
                     done
-                    curl -fsS http://127.0.0.1:8100/ >/dev/null
+                    if ! curl -fsS http://127.0.0.1:8100/ >/dev/null; then
+                      docker compose down >/dev/null 2>&1 || true
+                      repair_interrupted_sqlite_migration
+                      docker compose up -d
+                      for attempt in ${'$'}(seq 1 180); do
+                        curl -fsS http://127.0.0.1:8100/ >/dev/null 2>&1 && break
+                        sleep 2
+                      done
+                      curl -fsS http://127.0.0.1:8100/ >/dev/null
+                    fi
 
+                    ${PasarGuardOwnerPreservationScript.shellBlock.prependIndent("                    ")}
+
+                    moon_stage="migrated schema verification"
                     python3 - "${'$'}source_users" <<'PY'
                     import sqlite3, sys
                     db = sqlite3.connect("/var/lib/pasarguard/db.sqlite3")
@@ -116,10 +158,25 @@ class MigrationEngine(
                         "select count(*) from users u where not exists "
                         "(select 1 from users_groups_association ug where ug.user_id=u.id)"
                     ).fetchone()[0]
-                    assert ungrouped == 0, "Migrated users are not assigned to inbound groups"
+                    if ungrouped:
+                        fallback_group = db.execute(
+                            "select id from groups where is_disabled=0 order by id limit 1"
+                        ).fetchone()
+                        assert fallback_group is not None, "Migrated users have no usable inbound group"
+                        db.execute(
+                            "insert or ignore into users_groups_association (user_id, group_id) "
+                            "select u.id, ? from users u where not exists "
+                            "(select 1 from users_groups_association ug where ug.user_id=u.id)",
+                            (fallback_group[0],))
+                        db.commit()
+                    assert db.execute(
+                        "select count(*) from users u where not exists "
+                        "(select 1 from users_groups_association ug where ug.user_id=u.id)"
+                    ).fetchone()[0] == 0, "Migrated users are not assigned to inbound groups"
                     assert db.execute("pragma integrity_check").fetchone()[0] == "ok"
                     PY
 
+                    moon_stage="migrated panel configuration"
                     python3 - <<'PY'
                     import json, os, socket, urllib.parse, urllib.request
                     base = "http://127.0.0.1:8100"
@@ -144,7 +201,7 @@ class MigrationEngine(
                         "password": os.environ["MOON_PG_PASSWORD"]
                     }, form=True)["access_token"]
                     settings = call("/api/settings", token=token)
-                    settings["subscription"]["url_prefix"] = (
+                    settings.setdefault("subscription", {})["url_prefix"] = (
                         "https://" + os.environ["MOON_PG_DOMAIN"])
                     call("/api/settings", "PUT", settings, token)
 
@@ -162,21 +219,29 @@ class MigrationEngine(
                     core_payload = {k: core[k] for k in (
                         "name", "config", "type", "exclude_inbound_tags",
                         "fallbacks_inbound_tags")}
-                    call("/api/core/1?restart_nodes=false", "PUT",
+                    call("/api/core/" + str(core["id"]) + "?restart_nodes=false", "PUT",
                          core_payload, token)
                     for host in call("/api/hosts", token=token):
-                        host_id = host.pop("id")
                         if host.get("inbound_tag") == "Shadowsocks TCP":
-                            host["port"] = desired_port
-                            host["status"] = ["active"]
-                            host["address"] = [os.environ["MOON_PG_DOMAIN"]]
-                        call("/api/host/" + str(host_id), "PUT", host, token)
+                            host_payload = {
+                                "remark": host.get("remark") or "Migrated Shadowsocks",
+                                "address": [os.environ["MOON_PG_DOMAIN"]],
+                                "inbound_tag": host["inbound_tag"],
+                                "port": desired_port,
+                                "sni": host.get("sni") or [],
+                                "priority": host.get("priority") or 1,
+                                "is_disabled": False,
+                                "fingerprint": host.get("fingerprint") or ""
+                            }
+                            call("/api/host/" + str(host["id"]), "PUT", host_payload, token)
 
                     key_path = "/var/lib/pasarguard/moonvpn-node-api-key"
                     cert_path = "/var/lib/pg-node/certs/ssl_cert.pem"
                     if os.path.exists(key_path) and os.path.exists(cert_path):
                         existing = call("/api/nodes", token=token)["nodes"]
-                        if not existing:
+                        local_node = next((item for item in existing
+                                           if item.get("name") == "Moon Local Node"), None)
+                        if local_node is None:
                             node = {
                                 "name": "Moon Local Node", "address": "127.0.0.1",
                                 "port": 62050, "api_port": 62051,
@@ -210,7 +275,7 @@ class MigrationEngine(
                         nodes = json.load(urllib.request.urlopen(
                             urllib.request.Request(base + "/api/nodes", headers=headers),
                             timeout=20))["nodes"]
-                        if nodes and nodes[0]["status"] == "connected":
+                        if any(node.get("status") == "connected" for node in nodes):
                             break
                         time.sleep(2)
                     else:
@@ -234,9 +299,11 @@ class MigrationEngine(
                             raise SystemExit("Migrated subscription uses the wrong host")
                     PY
                     trap - ERR
+                    rm -f "${'$'}source_db"
+                    echo "MOONVPN_MIGRATED_USERS=${'$'}source_users"
                     echo "MOONVPN_MIGRATION_BACKUP=${'$'}destination_backup"
                 """.trimIndent(),
-                timeoutSeconds = 600,
+                timeoutSeconds = 1_500,
                 standardInput = "$panelUsername\n$panelPassword\n$domain\n"
             )
             return PanelOperationResult(

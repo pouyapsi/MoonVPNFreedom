@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,8 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.data.model.ServerInfo
 import com.moonvpn.freedom.data.repository.ServerRepository
-import com.moonvpn.freedom.data.optimization.OptimizationService
-import com.moonvpn.freedom.data.network.OptimizationWorkflowResult
+import com.moonvpn.freedom.data.network.VpnOptimizationService
+import androidx.compose.ui.platform.LocalContext
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.installer.PanelInstallerRegistry
 import com.moonvpn.freedom.installer.PanelType
@@ -35,6 +36,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun ConfigurationCheckScreen(navController: NavController) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val server = ServerRepository.getServer()
     val unsupportedPanelText = localText(
@@ -45,8 +47,11 @@ fun ConfigurationCheckScreen(navController: NavController) {
     )
     var running by remember { mutableStateOf(false) }
     var optimizing by remember { mutableStateOf(false) }
+    var repairingPorts by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
     var optimizationResult by remember { mutableStateOf<String?>(null) }
+    var portRepairResult by remember { mutableStateOf<String?>(null) }
+    val portRepairService = remember { ServerPortRepairService() }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -54,7 +59,7 @@ fun ConfigurationCheckScreen(navController: NavController) {
         WizardBackButton(navController::popBackStack)
         Text(localText("بررسی کانفیگ‌ها", "Configuration check", "Проверка конфигураций", "配置检查"),
             style = MaterialTheme.typography.headlineSmall)
-        if (server == null || server.panelName.isBlank()) {
+        if (server == null) {
             Text(localText(
                 "یک سرور ذخیره‌شده را انتخاب کنید یا اطلاعات سرور را وارد کنید.",
                 "Select a saved server or enter server information.",
@@ -74,7 +79,35 @@ fun ConfigurationCheckScreen(navController: NavController) {
             }
             return@Column
         }
-        Text("${server.name.ifBlank { server.ip }} — ${server.panelName}")
+        val panelLabel = server.panelName.ifBlank {
+            localText("پنل ثبت نشده", "Panel not recorded", "Панель не указана", "未记录面板")
+        }
+        Text("${server.name.ifBlank { server.ip }} — $panelLabel")
+        if (server.panelName.isBlank()) {
+            Text(
+                localText(
+                    "نام پنل برای این سرور ثبت نشده است؛ بهینه‌سازی شبکه قابل اجراست، اما بررسی اختصاصی پنل پس از ثبت نوع پنل انجام می‌شود.",
+                    "This server has no recorded panel type. Network optimization is available, but panel-specific checks require a recorded panel type.",
+                    "Тип панели для этого сервера не указан. Оптимизация сети доступна, но для проверки панели нужно указать её тип.",
+                    "此服务器尚未记录面板类型。仍可优化网络，但面板专项检查需要先记录面板类型。"
+                ),
+                color = MaterialTheme.colorScheme.error
+            )
+        }
+        OutlinedButton(
+            enabled = !running && !optimizing && !repairingPorts,
+            onClick = { navController.navigate(Routes.SavedServers) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                localText(
+                    "انتخاب سرور دیگر",
+                    "Choose another server",
+                    "Выбрать другой сервер",
+                    "选择其他服务器"
+                )
+            )
+        }
         Text(localText(
             "با اجازهٔ شما سرویس پنل، Host Settings، پورت‌ها، مسیر UDP و اشتراک آزمایشی بررسی می‌شوند و ایرادهای قابل‌بازیابی اصلاح می‌شوند.",
             "With your permission, the app checks panel services, Host Settings, ports, UDP paths and the test subscription, then repairs recoverable issues.",
@@ -83,20 +116,94 @@ fun ConfigurationCheckScreen(navController: NavController) {
         ))
         Text(
             localText(
-                "بهینه‌سازی هوشمند ابتدا کیفیت اتصال را اندازه می‌گیرد، از تنظیمات شبکه Snapshot می‌سازد و فقط BBR/FQ امن را فعال می‌کند. اگر Verify ناموفق باشد یا کیفیت بیش از حد افت کند، تنظیمات قبلی خودکار بازگردانده می‌شوند.",
-                "Smart optimization measures the connection first, snapshots network settings and only enables safe BBR/FQ tuning. Failed verification or a material quality regression triggers automatic rollback.",
+                "ابتدا VPN همین سرور را وصل کنید و MoonGate را از VPN مستثنا نکنید. دانلود، آپلود و تأخیر واقعی HTTPS با Cloudflare چند بار قبل و بعد سنجیده می‌شود؛ فقط بهبود قابل تکرار حداقل ۱۰٪ نگه داشته می‌شود. این آزمون حدود ۸۰ مگابایت برای هر سرور مصرف دارد. افت یا نتیجه نامطمئن باعث بازگشت تنظیمات می‌شود؛ کاهش پینگ تضمینی نیست.",
+                "First connect this server's VPN and do not exclude MoonGate. Repeated HTTPS download, upload and delay tests use Cloudflare before and after tuning. Only repeatable gains of at least 10% are kept. Allow about 80 MB per server. Regression or inconclusive results restore settings; lower ping is not guaranteed.",
                 "Умная оптимизация сначала измеряет соединение, сохраняет снимок настроек и включает только безопасные BBR/FQ. При ошибке проверки или заметном ухудшении выполняется автоматический откат.",
                 "智能优化会先测量连接并保存网络设置快照，仅启用安全的 BBR/FQ；验证失败或质量明显下降时会自动回滚。"
             )
         )
         Button(
-            enabled = !running && !optimizing,
+            enabled = !running && !optimizing && !repairingPorts,
+            onClick = { navController.navigate(Routes.AutomaticVpn) },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText(
+                "VPN داخلی: آزمایش خودکار همه کانفیگ‌ها",
+                "Built-in VPN: automatically test every configuration",
+                "Встроенный VPN: автоматический тест конфигураций",
+                "内置 VPN：自动测试所有配置"
+            ))
+        }
+        OutlinedButton(
+            enabled = !running && !optimizing && !repairingPorts,
+            onClick = {
+                ServerRepository.selectServer(server.id)
+                navController.navigate(Routes.ServerSettings)
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText(
+                "افزودن/حذف Inbound و Host Settings",
+                "Add/remove inbounds and Host Settings",
+                "Добавить/удалить inbound и Host Settings",
+                "添加/删除入站和 Host Settings"
+            ))
+        }
+        Button(
+            enabled = !running && !optimizing && !repairingPorts,
+            onClick = {
+                repairingPorts = true
+                portRepairResult = null
+                scope.launch {
+                    try {
+                        val repaired = portRepairService.openPanelAndInboundPorts(server)
+                        portRepairResult = buildString {
+                            append(repaired.message)
+                            repaired.details.takeIf(String::isNotBlank)?.let {
+                                append('\n').append(it)
+                            }
+                        }
+                    } catch (error: Throwable) {
+                        if (error is CancellationException) throw error
+                        portRepairResult = error.message ?: "Port repair failed."
+                    } finally {
+                        repairingPorts = false
+                    }
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(localText(
+                "باز کردن پورت‌های پنل و Inboundها",
+                "Open panel and inbound ports",
+                "Открыть порты панели и inbound",
+                "打开面板和入站端口"
+            ))
+        }
+        if (repairingPorts) {
+            CircularProgressIndicator()
+            Text(localText(
+                "برنامه فقط فایروال سیستم‌عامل سرور را تنظیم می‌کند؛ اگر ارائه‌دهنده Cloud Firewall جداگانه دارد، همان پورت‌ها باید آنجا هم باز باشند.",
+                "The app updates only the server OS firewall; if the provider has a separate cloud firewall, allow the same ports there too.",
+                "Приложение меняет только firewall ОС сервера; если у провайдера есть отдельный cloud firewall, откройте эти порты и там.",
+                "应用只更新服务器系统防火墙；如果服务商有独立云防火墙，也需要放行相同端口。"
+            ))
+        }
+        portRepairResult?.let {
+            Text(
+                it,
+                color = if (it.contains("could not", true) || it.contains("failed", true))
+                    MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+            )
+        }
+        Button(
+            enabled = !running && !optimizing && !repairingPorts,
             onClick = {
                 optimizing = true
                 optimizationResult = null
                 scope.launch {
                     try {
-                        val service = OptimizationService()
+                        val service = VpnOptimizationService(context, server.toConnectionInfo())
                         val reports = buildList {
                             add(
                                 localText("سرور اصلی", "Main server", "Основной сервер", "主服务器") to
@@ -144,7 +251,7 @@ fun ConfigurationCheckScreen(navController: NavController) {
         optimizationResult?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
         if (running) CircularProgressIndicator()
         Button(
-            enabled = !running,
+            enabled = !running && !optimizing && !repairingPorts,
             onClick = {
                 running = true
                 result = null
@@ -157,7 +264,9 @@ fun ConfigurationCheckScreen(navController: NavController) {
                         result = if (adapter == null) {
                             unsupportedPanelText
                         } else {
-                            val checked = adapter.verify(server.toConnectionInfo())
+                            val checked = ThreeXUiSavedPlanRepair.run(
+                                adapter, server.toConnectionInfo(), server.installedInbounds
+                            )
                             buildString {
                                 append(checked.message)
                                 checked.details.takeIf(String::isNotBlank)?.let {
@@ -185,7 +294,7 @@ fun ConfigurationCheckScreen(navController: NavController) {
 private fun ServerInfo.toConnectionInfo() = ServerConnectionInfo(
     host = ip, port = sshPort, username = sshUsername, password = sshPassword,
     domain = domain, email = sslEmail, panelUsername = panelUsername,
-    panelPassword = panelPassword
+    panelPassword = panelPassword, directDomain = directDomain, hasRelay = hasRelay
 )
 
 private fun ServerInfo.toRelayConnectionInfo() = ServerConnectionInfo(
@@ -198,21 +307,3 @@ private fun ServerInfo.toRelayConnectionInfo() = ServerConnectionInfo(
     panelUsername = panelUsername,
     panelPassword = panelPassword
 )
-
-private fun formatOptimizationReport(
-    label: String,
-    report: OptimizationWorkflowResult
-): String = buildString {
-    append(label).append(':').append('\n')
-    append(report.message).append('\n')
-    append("Decision: ").append(report.decision).append('\n')
-    append("Before score: ").append(String.format("%.1f", report.beforeBenchmark.score))
-    report.afterBenchmark?.let {
-        append(" | After score: ").append(String.format("%.1f", it.score))
-    }
-    report.tuning?.verification?.let {
-        append('\n')
-        append("TCP: ").append(it.actualCongestionControl ?: "unknown")
-        append(" | QDisc: ").append(it.actualQdisc ?: "unknown")
-    }
-}

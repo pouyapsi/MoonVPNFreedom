@@ -1,7 +1,14 @@
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.compose)
+}
+
+val moonGateBuildStamp = providers.provider {
+    LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
 }
 
 android {
@@ -35,6 +42,7 @@ packaging {
         // BlueStacks Nougat/Marshmallow instances and older test devices.
         minSdk = 23
         targetSdk = 36
+        ndk { abiFilters += setOf("arm64-v8a") }
 
         versionCode =
             providers.environmentVariable("MOONVPN_VERSION_CODE")
@@ -91,6 +99,17 @@ packaging {
     }
 }
 
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set(
+                "MoonGate-${variant.name}-v${output.versionName.get()}-" +
+                    "${output.versionCode.get()}-${moonGateBuildStamp.get()}.apk"
+            )
+        }
+    }
+}
+
 dependencies {
 
     implementation(platform(libs.androidx.compose.bom))
@@ -111,8 +130,10 @@ dependencies {
 
     // SSH Client
     implementation("com.github.mwiede:jsch:0.2.20")
+    implementation(files("libs/libXray-v26.7.28-arm64.aar"))
 
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20250517")
 
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.junit)
@@ -122,11 +143,4 @@ dependencies {
         libs.androidx.compose.ui.test.junit4
     )
 
-    debugImplementation(
-        libs.androidx.compose.ui.tooling
-    )
-
-    debugImplementation(
-        libs.androidx.compose.ui.test.manifest
-    )
 }

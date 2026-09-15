@@ -1,5 +1,6 @@
 package com.moonvpn.freedom.installer
 
+import com.moonvpn.freedom.installer.panels.threexui.ThreeXUiPreflightPolicy
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -13,6 +14,18 @@ class ThreeXUiPreflightPolicyTest {
         assertEquals(
             "An x-ui based panel is already installed; it must be migrated or removed first.",
             ThreeXUiPreflightPolicy.validate("debian", 1_000_000, 5_000_000, true)
+        )
+    }
+
+    @Test fun acceptsMoonVpnOwnedInstallForResume() {
+        assertNull(
+            ThreeXUiPreflightPolicy.validate(
+                "ubuntu",
+                1_000_000,
+                5_000_000,
+                existingXUi = true,
+                ownedByMoonVpn = true
+            )
         )
     }
 

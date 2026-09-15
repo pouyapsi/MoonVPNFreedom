@@ -1,0 +1,139 @@
+---
+/**
+ * Service status page body.
+ *
+ * The check runs in the visitor's browser against the same-origin `/health`
+ * endpoint, so there is no build-time snapshot to go stale. Without JavaScript
+ * the page states plainly that the live check is unavailable rather than showing
+ * a misleading "online".
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.status.heading}</h1>
+    <p>{t.status.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <article
+      class="card status-card"
+      id="status-card"
+      data-locale={locale}
+      data-label-checking={t.status.checkingLabel}
+      data-label-online={t.status.onlineLabel}
+      data-label-offline={t.status.offlineLabel}
+      data-label-none={t.common.notAvailable}
+    >
+      <p class="status-card__state">
+        <span class="status-dot" id="status-dot" data-state="checking"></span>
+        <span id="status-label">{t.status.checkingLabel}</span>
+      </p>
+
+      <dl class="datalist">
+        <div>
+          <dt>{t.status.lastCheckedLabel}</dt>
+          <dd id="status-checked">{t.common.notAvailable}</dd>
+        </div>
+        <div>
+          <dt>{t.status.versionLabel}</dt>
+          <dd id="status-version" class="mono-wrap">{t.common.notAvailable}</dd>
+        </div>
+        <div>
+          <dt>{t.status.serverTimeLabel}</dt>
+          <dd id="status-time">{t.common.notAvailable}</dd>
+        </div>
+      </dl>
+
+      <div class="btn-row">
+        <button class="btn btn--ghost" type="button" id="status-retry">
+          {t.status.retry}
+        </button>
+      </div>
+
+      <p class="muted status-card__help" id="status-help" hidden>{t.status.offlineHelp}</p>
+    </article>
+
+    <noscript>
+      <div class="note note--warning">
+        <p>{t.status.noJavaScript}</p>
+      </div>
+    </noscript>
+  </div>
+</section>
+
+<script>
+  // Astro bundles this module and hoists it, so `document.currentScript` is not
+  // available; the locale and the translated labels are read off the card's
+  // data attributes instead.
+  import { health, ApiError } from '../lib/api';
+
+  const card = document.getElementById('status-card');
+  const dot = document.getElementById('status-dot');
+  const label = document.getElementById('status-label');
+  const checked = document.getElementById('status-checked');
+  const version = document.getElementById('status-version');
+  const serverTime = document.getElementById('status-time');
+  const help = document.getElementById('status-help');
+  const retry = document.getElementById('status-retry') as HTMLButtonElement | null;
+
+  if (card) {
+    const locale = card.dataset.locale === 'en' ? 'en-US' : 'fa-IR';
+    const labels = {
+      checking: card.dataset.labelChecking ?? '',
+      online: card.dataset.labelOnline ?? '',
+      offline: card.dataset.labelOffline ?? '',
+      none: card.dataset.labelNone ?? '—',
+    };
+
+    const formatTime = (value: Date) =>
+      value.toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'medium' });
+
+    const setState = (state: 'checking' | 'online' | 'offline') => {
+      dot?.setAttribute('data-state', state);
+      if (label) label.textContent = labels[state];
+      if (help) help.hidden = state !== 'offline';
+    };
+
+    const check = async () => {
+      if (retry) retry.disabled = true;
+      setState('checking');
+
+      try {
+        const result = await health();
+        setState('online');
+        if (version) version.textContent = result.version || labels.none;
+        if (serverTime) {
+          const parsed = new Date(result.time);
+          serverTime.textContent = Number.isNaN(parsed.getTime())
+            ? labels.none
+            : formatTime(parsed);
+        }
+      } catch (error) {
+        setState('offline');
+        if (version) version.textContent = labels.none;
+        if (serverTime) serverTime.textContent = labels.none;
+        // The specific kind is not surfaced: for a visitor "not reachable" is the
+        // whole story, and the retry button covers transient network faults.
+        if (!(error instanceof ApiError)) throw error;
+      } finally {
+        if (checked) checked.textContent = formatTime(new Date());
+        if (retry) retry.disabled = false;
+      }
+    };
+
+    retry?.addEventListener('click', check);
+    void check();
+  }
+</script>

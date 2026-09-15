@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -22,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.navigation.Routes
@@ -57,7 +61,11 @@ fun InboundSelectionScreen(navController: NavController) {
     BackHandler(onBack = ::goBack)
 
     Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        modifier = Modifier.fillMaxSize()
+            .imePadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         WizardBackButton(::goBack)
@@ -131,11 +139,12 @@ fun InboundSelectionScreen(navController: NavController) {
                             value = customPorts[protocol].orEmpty(),
                             onValueChange = { value ->
                                 customPorts = customPorts + (
-                                    protocol to value.filter(Char::isDigit).take(5)
+                                    protocol to LocalizedPortInput.normalize(value)
                                 )
                                 validationError = null
                             },
                             label = { Text("Port (empty = random)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(start = 48.dp)
                         )
@@ -152,24 +161,30 @@ fun InboundSelectionScreen(navController: NavController) {
                         check(orderedSelection.isNotEmpty()) { "Select at least one inbound." }
                         val invalidCustomPort = orderedSelection.any { protocol ->
                             val value = customPorts[protocol].orEmpty()
-                            value.isNotBlank() && value.toIntOrNull() == null
+                            value.isNotBlank() && LocalizedPortInput.parse(value) == null
                         }
                         check(!invalidCustomPort) { "Every custom port must be a number." }
                         val explicit = orderedSelection.mapNotNull { protocol ->
-                            customPorts[protocol]?.takeIf(String::isNotBlank)?.toIntOrNull()
+                            customPorts[protocol]
+                                ?.takeIf(String::isNotBlank)
+                                ?.let(LocalizedPortInput::parse)
                         }
                         check(explicit.all { it in 1024..65535 } &&
                             explicit.distinct().size == explicit.size
                         ) { "Ports must be unique and between 1024 and 65535." }
 
-                        val generated = SecurePortAllocator.allocate(
-                            orderedSelection.count { customPorts[it].isNullOrBlank() },
-                            explicit.toSet()
-                        ).iterator()
+                        val missingPortCount = orderedSelection.count {
+                            customPorts[it].isNullOrBlank()
+                        }
+                        val generated = if (missingPortCount == 0) {
+                            emptyList()
+                        } else {
+                            SecurePortAllocator.allocate(missingPortCount, explicit.toSet())
+                        }.iterator()
                         val choices = orderedSelection.map { protocol ->
                             val port = customPorts[protocol]
                                 ?.takeIf(String::isNotBlank)
-                                ?.toIntOrNull()
+                                ?.let(LocalizedPortInput::parse)
                                 ?: if (generated.hasNext()) generated.next() else {
                                     error("A secure port could not be allocated.")
                                 }
@@ -185,13 +200,6 @@ fun InboundSelectionScreen(navController: NavController) {
                 },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Continue with selected inbounds") }
-        }
-
-        if (TunnelProtocol.OPENVPN !in supported) {
-            Text(
-                "OpenVPN is not advertised because this panel has no verified native support.",
-                color = MaterialTheme.colorScheme.secondary
-            )
         }
     }
 }

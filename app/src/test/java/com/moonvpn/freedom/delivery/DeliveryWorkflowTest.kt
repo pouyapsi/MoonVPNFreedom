@@ -54,10 +54,42 @@ class DeliveryWorkflowTest {
                 ConnectionPath.DIRECT,
                 listOf(HealthCheck("all", true)),
                 SubscriptionTestResult(true, true, true, true, "ok"),
-                freeValidityDays = 7
+                freeValidityDays = 7,
+                subscriptionUrl = "https://panel.example.com/sub/free-seven-day"
             )
         )
         assertTrue(report.ready)
+        assertEquals("https://panel.example.com/sub/free-seven-day", report.subscriptionUrl)
+    }
+
+    @Test
+    fun plusHiddifyDeliveryCanUseVerifiedAdminDashboardWithoutInbounds() {
+        val report = DeliveryGate.createReport(
+            DeliveryRequest(
+                PlanType.PLUS,
+                PanelType.HIDDIFY,
+                "https://hiddify.example.com/admin/",
+                "",
+                "",
+                emptyList(),
+                ConnectionPath.DIRECT,
+                listOf(
+                    HealthCheck("Panel service", true),
+                    HealthCheck("Public HTTPS", true),
+                    HealthCheck("Admin dashboard", true)
+                ),
+                SubscriptionTestResult(
+                    success = true,
+                    subscriptionFetched = true,
+                    endpointReachable = true,
+                    deleted = true,
+                    message = "The administrator dashboard passed verification."
+                )
+            )
+        )
+        assertTrue(report.ready)
+        assertEquals(PanelType.HIDDIFY, report.panel)
+        assertTrue(report.inbounds.isEmpty())
     }
 
     private fun quality(score: Double) = NetworkQualityTestResult(

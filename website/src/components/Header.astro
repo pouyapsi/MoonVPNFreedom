@@ -1,0 +1,108 @@
+---
+/**
+ * Header: brand, primary navigation, and the language switch.
+ *
+ * The mobile toggle is progressive: the nav is a plain visible list without
+ * JavaScript (the toggle button is only revealed by CSS at narrow widths, and
+ * the inline script wires `aria-expanded` / `data-nav-open`).
+ */
+import Wordmark from './Wordmark.astro';
+import { dictionary } from '../i18n';
+import { localizePath, otherLocale, type Locale } from '../i18n/locales';
+import { headerRoutes } from '../data/routes';
+
+interface Props {
+  locale: Locale;
+  /** Current slug, used for `aria-current`. */
+  slug: string;
+}
+
+const { locale, slug } = Astro.props;
+const t = dictionary(locale);
+const other = otherLocale(locale);
+const routes = headerRoutes();
+---
+
+<header class="site-header" id="site-header" data-nav-open="false">
+  <div class="shell site-header__inner">
+    <a class="brand" href={localizePath(locale, '')}>
+      <Wordmark class="brand__mark" />
+      <span class="brand__word">Moon<span>Gate</span></span>
+    </a>
+
+    <button
+      class="nav-toggle"
+      type="button"
+      id="nav-toggle"
+      aria-expanded="false"
+      aria-controls="site-nav"
+    >
+      <span aria-hidden="true">☰</span>
+      <span id="nav-toggle-label">{t.common.openMenu}</span>
+    </button>
+
+    <nav class="site-nav" id="site-nav" aria-label={t.common.primaryNavLabel}>
+      <ul class="site-nav__list">
+        {
+          routes.map((route) => (
+            <li>
+              <a
+                class="site-nav__link"
+                href={localizePath(locale, route.slug)}
+                aria-current={route.slug === slug ? 'page' : undefined}
+              >
+                {t.nav[route.navKey]}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+
+    <a
+      class="lang-switch"
+      href={localizePath(other, slug)}
+      hreflang={other === 'fa' ? 'fa-IR' : 'en'}
+      lang={other === 'fa' ? 'fa' : 'en'}
+      aria-label={t.meta.switchToAria}
+      rel="alternate"
+    >
+      {t.meta.switchTo}
+    </a>
+  </div>
+</header>
+
+<script
+  is:inline
+  data-open-label={t.common.openMenu}
+  data-close-label={t.common.closeMenu}
+>
+  // Mobile navigation toggle. Kept inline and tiny so it costs no extra request.
+  (function () {
+    var script = document.currentScript;
+    var header = document.getElementById('site-header');
+    var toggle = document.getElementById('nav-toggle');
+    var label = document.getElementById('nav-toggle-label');
+    if (!header || !toggle || !script) return;
+
+    var openLabel = script.getAttribute('data-open-label') || '';
+    var closeLabel = script.getAttribute('data-close-label') || '';
+
+    function setOpen(open) {
+      header.setAttribute('data-nav-open', open ? 'true' : 'false');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (label) label.textContent = open ? closeLabel : openLabel;
+    }
+
+    toggle.addEventListener('click', function () {
+      setOpen(header.getAttribute('data-nav-open') !== 'true');
+    });
+
+    document.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape' && header.getAttribute('data-nav-open') === 'true') {
+        setOpen(false);
+        toggle.focus();
+      }
+    });
+  })();
+</script>

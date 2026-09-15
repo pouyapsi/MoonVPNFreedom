@@ -5,5 +5,7 @@ data class NetworkBenchmarkResult(
     val averageLatencyMs: Double?,
     val averageJitterMs: Double?,
     val averagePacketLossPercent: Double?,
+    val averageDownloadKbps: Double?,
+    val averageUploadKbps: Double?,
     val score: Double
 )

@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.data.ssh
 
 import com.jcraft.jsch.JSch
+import com.jcraft.jsch.JSchChangedHostKeyException
 import com.jcraft.jsch.Session
 
 object SshSessionFactory {
@@ -16,13 +17,13 @@ object SshSessionFactory {
         var lastError: Throwable? = null
 
         COMPATIBILITY_PROFILES.forEach { profile ->
-            val session = JSch().getSession(username, host.trim(), port)
+            val jsch = JSch()
+            val session = jsch.getSession(username, host.trim(), port)
             try {
                 session.setPassword(password)
-                session.setConfig("StrictHostKeyChecking", "no")
+                SshHostKeyPolicy.configure(jsch, session, host, port)
                 session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
                 session.setConfig("PubkeyAuthentication", "no")
-                session.setConfig("HashKnownHosts", "no")
                 session.setConfig("CheckCiphers", "aes128-ctr,aes192-ctr,aes256-ctr")
                 session.setConfig("server_host_key", profile.serverHostKeys)
                 session.setConfig("kex", profile.keyExchange)
@@ -33,9 +34,14 @@ object SshSessionFactory {
                 session.timeout = timeoutMillis
                 session.serverAliveInterval = serverAliveIntervalMillis
                 session.serverAliveCountMax = serverAliveCountMax
+                // Socket routing is resolved at connection time.
+                session.setSocketFactory(VpnBypassSocketFactory)
                 session.connect(timeoutMillis)
                 return session
             } catch (error: Throwable) {
+                if (error is JSchChangedHostKeyException ||
+                    error.message.orEmpty().contains("HostKey has been changed", ignoreCase = true)
+                ) throw error
                 lastError = error
                 runCatching { session.disconnect() }
             }
@@ -52,24 +58,19 @@ object SshSessionFactory {
     )
 
     private val COMPATIBILITY_PROFILES = listOf(
-        // Android emulators and some old Android security providers can fail on
-        // EC/EdDSA host keys even when desktop clients such as MobaXterm work.
-        // Prefer RSA first, then widen the accepted set only if needed.
         CompatibilityProfile(
-            serverHostKeys = "rsa-sha2-512,rsa-sha2-256,ssh-rsa",
+            serverHostKeys = "rsa-sha2-512,rsa-sha2-256",
             keyExchange = "diffie-hellman-group14-sha256,diffie-hellman-group16-sha512," +
-                "diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha256," +
-                "diffie-hellman-group14-sha1",
-            ciphers = "aes128-ctr,aes192-ctr,aes256-ctr,aes128-cbc,aes192-cbc,aes256-cbc",
-            macs = "hmac-sha2-256,hmac-sha2-512,hmac-sha1"
+                "diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha256",
+            ciphers = "aes128-ctr,aes192-ctr,aes256-ctr",
+            macs = "hmac-sha2-256,hmac-sha2-512"
         ),
         CompatibilityProfile(
-            serverHostKeys = "rsa-sha2-512,rsa-sha2-256,ssh-rsa,ssh-ed25519",
+            serverHostKeys = "ssh-ed25519,rsa-sha2-512,rsa-sha2-256",
             keyExchange = "diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256," +
-                "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512," +
-                "diffie-hellman-group14-sha1",
+                "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512",
             ciphers = "aes128-ctr,aes192-ctr,aes256-ctr",
-            macs = "hmac-sha2-256,hmac-sha2-512,hmac-sha1"
+            macs = "hmac-sha2-256,hmac-sha2-512"
         )
     )
 }

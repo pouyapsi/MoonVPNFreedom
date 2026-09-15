@@ -27,12 +27,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.data.network.SshCommandExecutor
+import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.installer.InstallationPreflightResult
@@ -65,10 +68,23 @@ private enum class ExistingPanelAction {
 
 @Composable
 fun InstallationPreflightScreen(navController: NavController) {
+    val isPlus = LicenseRepository.isPlus()
     val service = remember { InstallationPreflightService() }
     val swapService = remember { SwapManagementService() }
     val coordinator = remember { PanelInstallationCoordinator() }
     val scope = rememberCoroutineScope()
+    val selectedPanel = SetupFlowRepository.current().targetPanel
+    // Capture the checkpoint that existed when this panel's screen was opened.
+    // It lets us distinguish a valid resume from a checkpoint left by a
+    // different panel selected through Back -> Choose panel.
+    val checkpointAtEntry = remember(selectedPanel) {
+        InstallationCheckpointRepository.current()
+    }
+    val matchingCheckpointAtEntry = checkpointAtEntry
+        ?.takeIf { selectedPanel != null && it.panel == selectedPanel }
+    val panelChangedAfterFailure = checkpointAtEntry != null &&
+        selectedPanel != null &&
+        checkpointAtEntry.panel != selectedPanel
     var checking by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<InstallationPreflightResult?>(null) }
     var installing by remember { mutableStateOf(false) }
@@ -81,14 +97,23 @@ fun InstallationPreflightScreen(navController: NavController) {
     }
     var installationSucceeded by remember { mutableStateOf(false) }
     var canResume by remember {
-        mutableStateOf(InstallationCheckpointRepository.current() != null)
+        mutableStateOf(matchingCheckpointAtEntry != null)
     }
     var installedPanelUrl by remember { mutableStateOf<String?>(null) }
     var existingPanelAction by remember { mutableStateOf<ExistingPanelAction?>(null) }
     var liveLogs by remember { mutableStateOf<List<String>>(emptyList()) }
     var liveLogJob by remember { mutableStateOf<Job?>(null) }
+    var workflowStarted by remember {
+        mutableStateOf(matchingCheckpointAtEntry != null)
+    }
+    var installationLaunchLocked by remember { mutableStateOf(false) }
+    val operationInProgress = checking || installing || creatingSwap || installationLaunchLocked
+    val stageButtonsLocked = operationInProgress || workflowStarted
     val scrollState = rememberScrollState()
     val uriHandler = LocalUriHandler.current
+    val safeLiveLogText = remember(liveLogs) {
+        TerminalLogDisplayPolicy.prepare(liveLogs)
+    }
 
     fun stopLiveLogs() {
         liveLogJob?.cancel()
@@ -129,7 +154,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                 val output = executor.executeDetailedAsRoot(
                     server = server,
                     command = """
-                        printf 'ubuntu@%s:%s$ live MoonVPN monitor\n' "$(hostname)" "$(pwd)"
+                        printf 'ubuntu@%s:%s$ live MoonGate monitor\n' "$(hostname)" "$(pwd)"
                         date '+%Y-%m-%d %H:%M:%S %Z'
                         printf '\n# System\n'
                         uptime 2>/dev/null || true
@@ -137,7 +162,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                         df -h / 2>/dev/null | tail -n 1 || true
                         printf '\n# SSH / web listeners\n'
                         ss -lntp 2>/dev/null | grep -E ':(22|80|443|8000|2053|2087|8443)\b' || true
-                        printf '\n# MoonVPN installer log: $panelLog\n'
+                        printf '\n# MoonGate installer log: $panelLog\n'
                         if [ -f '$panelLog' ]; then
                           tail -n 80 '$panelLog'
                         else
@@ -165,19 +190,53 @@ fun InstallationPreflightScreen(navController: NavController) {
         }
     }
 
+    fun runFreshPreflight() {
+        if (operationInProgress) return
+        checking = true
+        result = null
+        existingPanelAction = null
+        startLiveLogs()
+        scope.launch {
+            try {
+                result = service.inspect()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                result = InstallationPreflightResult(
+                    ready = false,
+                    checks = emptyList(),
+                    requiresBackupUpload = false,
+                    error = error.message?.takeIf(String::isNotBlank)
+                        ?: "The safe preflight could not complete. Please retry."
+                )
+            } finally {
+                checking = false
+                if (!installing) stopLiveLogs()
+            }
+        }
+    }
+
     fun startInstallation(resume: Boolean) {
+        if (operationInProgress) return
+        installationLaunchLocked = true
         val panel = SetupFlowRepository.current().targetPanel
         val server = ServerRepository.getServer()
-        if (panel == null || server == null) return
+        if (panel == null || server == null) {
+            installationLaunchLocked = false
+            return
+        }
         if (PanelCatalog.activeEntries.none { it.panel == panel }) {
             installationEvents = installationEvents + InstallationTransactionEvent(
                 InstallationTransactionStage.FAILED,
-                "This panel is planned for a future update. This version enables 4 primary panels: Marzban, PasarGuard, 3x-ui and Hiddify.",
+                "This panel is planned for a future update. The initial version enables Marzban, PasarGuard and 3x-ui.",
                 false
             )
+            installationLaunchLocked = false
             return
         }
+        workflowStarted = true
         installing = true
+        installationLaunchLocked = false
         installationSucceeded = false
         installedPanelUrl = null
         installationEvents = if (resume) {
@@ -189,39 +248,57 @@ fun InstallationPreflightScreen(navController: NavController) {
         }
         startLiveLogs()
         scope.launch {
-            if (!resume && existingPanelAction == ExistingPanelAction.REMOVE_PREVIOUS) {
-                val cleanup = ServerCleanupService()
-                installationEvents = installationEvents + InstallationTransactionEvent(
-                    InstallationTransactionStage.INSTALL,
-                    "Removing the previously detected panel after explicit confirmation…"
-                )
-                val cleaned = runCatching {
-                    cleanup.clean(server, cleanup.confirmationPhrase(server))
-                }.getOrElse {
-                    ServerCleanupResult(false, "The previous panel could not be removed.", it.message.orEmpty())
+            try {
+                if (!resume && existingPanelAction == ExistingPanelAction.REMOVE_PREVIOUS) {
+                    val cleanup = ServerCleanupService()
+                    installationEvents = installationEvents + InstallationTransactionEvent(
+                        InstallationTransactionStage.INSTALL,
+                        "Removing the previously detected panel after explicit confirmation…"
+                    )
+                    val cleaned = runCatching {
+                        cleanup.clean(server, cleanup.confirmationPhrase(server))
+                    }.getOrElse {
+                        ServerCleanupResult(false, "The previous panel could not be removed.", it.message.orEmpty())
+                    }
+                    installationEvents = installationEvents + InstallationTransactionEvent(
+                        InstallationTransactionStage.INSTALL,
+                        cleaned.message + cleaned.details.takeIf(String::isNotBlank)?.let { "\n$it" }.orEmpty(),
+                        cleaned.success
+                    )
+                    if (!cleaned.success) {
+                        return@launch
+                    }
+                    InstallationCheckpointRepository.clear()
+                    ServerRepository.markCurrentServerClean()
                 }
-                installationEvents = installationEvents + InstallationTransactionEvent(
-                    InstallationTransactionStage.INSTALL,
-                    cleaned.message + cleaned.details.takeIf(String::isNotBlank)?.let { "\n$it" }.orEmpty(),
-                    cleaned.success
+                val transaction = coordinator.install(
+                    panel = panel,
+                    savedServer = server,
+                    resume = resume,
+                    onEvent = { event -> installationEvents = installationEvents + event }
                 )
-                if (!cleaned.success) {
-                    installing = false
-                    return@launch
-                }
-                InstallationCheckpointRepository.clear()
-                ServerRepository.markCurrentServerClean()
+                installationSucceeded = transaction.success
+                installedPanelUrl = transaction.panelUrl
+                canResume = transaction.canResume
+            } finally {
+                installing = false
             }
-            val transaction = coordinator.install(
-                panel = panel,
-                savedServer = server,
-                resume = resume,
-                onEvent = { event -> installationEvents = installationEvents + event }
-            )
-            installationSucceeded = transaction.success
-            installedPanelUrl = transaction.panelUrl
-            canResume = transaction.canResume
-            installing = false
+        }
+    }
+
+    // Selecting another panel invalidates only the old panel's resume state.
+    // Immediately perform a new read-only inspection so an existing/partial
+    // installation is shown with Remove / Repair / Install alongside choices.
+    LaunchedEffect(selectedPanel, panelChangedAfterFailure) {
+        if (panelChangedAfterFailure) {
+            InstallationCheckpointRepository.discardIfOwnedByDifferentPanel(selectedPanel)
+            canResume = false
+            workflowStarted = false
+            installationSucceeded = false
+            installedPanelUrl = null
+            installationEvents = emptyList()
+            existingPanelAction = null
+            runFreshPreflight()
         }
     }
 
@@ -241,7 +318,7 @@ fun InstallationPreflightScreen(navController: NavController) {
 
     if (confirmInstall) {
         AlertDialog(
-            onDismissRequest = { confirmInstall = false },
+            onDismissRequest = { if (!operationInProgress) confirmInstall = false },
             title = {
                 Text(
                     localText(
@@ -264,6 +341,7 @@ fun InstallationPreflightScreen(navController: NavController) {
             },
             confirmButton = {
                 TextButton(
+                    enabled = !operationInProgress,
                     onClick = {
                         confirmInstall = false
                         startInstallation(resume = false)
@@ -273,14 +351,17 @@ fun InstallationPreflightScreen(navController: NavController) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { confirmInstall = false }) {
+                TextButton(
+                    enabled = !operationInProgress,
+                    onClick = { confirmInstall = false }
+                ) {
                     Text(localText(fa = "لغو", en = "Cancel", ru = "Отмена", zh = "取消"))
                 }
             }
         )
     }
 
-    if (confirmSwap) {
+    if (confirmSwap && isPlus) {
         val swapGb = result?.recommendedSwapGb ?: 0
         AlertDialog(
             onDismissRequest = { if (!creatingSwap) confirmSwap = false },
@@ -291,7 +372,7 @@ fun InstallationPreflightScreen(navController: NavController) {
                 Text(
                     localText(
                         "برای جلوگیری از توقف مرزبان با خطای ۱۳۷، این سرور به $swapGb گیگابایت Swap نیاز دارد. پس از تأیید شما، برنامه Swap را می‌سازد، Swappiness را روی ۱۰ تنظیم می‌کند و هر دو را بررسی می‌کند.",
-                        "To prevent Marzban from being terminated with exit code 137, this server needs $swapGb GB of Swap. After approval, MoonVPN creates and verifies Swap and sets swappiness to 10.",
+                        "To prevent Marzban from being terminated with exit code 137, this server needs $swapGb GB of Swap. After approval, MoonGate creates and verifies Swap and sets swappiness to 10.",
                         "This server needs $swapGb GB of verified Swap before Marzban installation.",
                         "This server needs $swapGb GB of verified Swap before Marzban installation."
                     )
@@ -349,14 +430,14 @@ fun InstallationPreflightScreen(navController: NavController) {
         )
     }
 
-    Column(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(24.dp),
+            .padding(start = 24.dp, top = 64.dp, end = 24.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.Top
     ) {
-        WizardBackButton(navController::popBackStack)
         Text(
             text = localText(
                 fa = "بررسی آمادگی نصب",
@@ -390,30 +471,8 @@ fun InstallationPreflightScreen(navController: NavController) {
             CircularProgressIndicator()
         } else if (result?.ready != true) {
             Button(
-                onClick = {
-                    checking = true
-                    result = null
-                    scope.launch {
-                        startLiveLogs()
-                        try {
-                            result = service.inspect()
-                            existingPanelAction = null
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: Throwable) {
-                            result = InstallationPreflightResult(
-                                ready = false,
-                                checks = emptyList(),
-                                requiresBackupUpload = false,
-                                error = error.message?.takeIf(String::isNotBlank)
-                                    ?: "The safe preflight could not complete. Please retry."
-                            )
-                        } finally {
-                            checking = false
-                            if (!installing) stopLiveLogs()
-                        }
-                    }
-                },
+                onClick = { runFreshPreflight() },
+                enabled = !stageButtonsLocked,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
@@ -484,19 +543,29 @@ fun InstallationPreflightScreen(navController: NavController) {
                     modifier = Modifier.padding(top = 16.dp)
                 )
                 Button(
-                    onClick = { existingPanelAction = ExistingPanelAction.REMOVE_PREVIOUS },
+                    onClick = {
+                        if (isPlus) existingPanelAction = ExistingPanelAction.REMOVE_PREVIOUS
+                        else navController.navigate(Routes.PlusBenefits)
+                    },
+                    enabled = !stageButtonsLocked,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                ) { Text(localText("پاک کردن پنل قبلی", "Remove previous panel", "Удалить прежнюю панель", "删除旧面板")) }
+                ) { Text(localText(if (isPlus) "پاک کردن پنل قبلی" else "🔒 پاک کردن پنل قبلی (Plus)", if (isPlus) "Remove previous panel" else "🔒 Remove previous panel (Plus)", "Удалить прежнюю панель", "删除旧面板")) }
                 OutlinedButton(
-                    onClick = { existingPanelAction = ExistingPanelAction.REPAIR_AND_KEEP },
-                    enabled = canRepairSelected,
+                    onClick = {
+                        if (isPlus) existingPanelAction = ExistingPanelAction.REPAIR_AND_KEEP
+                        else navController.navigate(Routes.PlusBenefits)
+                    },
+                    enabled = if (isPlus) canRepairSelected && !stageButtonsLocked else !stageButtonsLocked,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                ) { Text(localText("رفع ایراد و نگهداری پنل قبلی", "Repair and keep the existing panel", "Исправить и сохранить панель", "修复并保留现有面板")) }
+                ) { Text(localText(if (isPlus) "رفع ایراد و نگهداری پنل قبلی" else "🔒 تعمیر پنل قبلی (Plus)", if (isPlus) "Repair and keep the existing panel" else "🔒 Repair existing panel (Plus)", "Исправить и сохранить панель", "修复并保留现有面板")) }
                 OutlinedButton(
-                    onClick = { existingPanelAction = ExistingPanelAction.INSTALL_ALONGSIDE },
-                    enabled = canInstallAlongside,
+                    onClick = {
+                        if (isPlus) existingPanelAction = ExistingPanelAction.INSTALL_ALONGSIDE
+                        else navController.navigate(Routes.PlusBenefits)
+                    },
+                    enabled = if (isPlus) canInstallAlongside && !stageButtonsLocked else !stageButtonsLocked,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp)
-                ) { Text(localText("نصب پنل در کنار پنل موجود", "Install alongside the existing panel", "Установить рядом", "与现有面板并行安装")) }
+                ) { Text(localText(if (isPlus) "نصب پنل در کنار پنل موجود" else "🔒 نصب کنار پنل موجود (Plus)", if (isPlus) "Install alongside the existing panel" else "🔒 Install alongside (Plus)", "Установить рядом", "与现有面板并行安装")) }
                 if (!canRepairSelected) {
                     Text(localText(
                         "تعمیر فقط وقتی فعال است که پنل شناسایی‌شده همان پنل انتخابی باشد.",
@@ -539,28 +608,62 @@ fun InstallationPreflightScreen(navController: NavController) {
             )
 
             if (preflight.ready) {
+                Text(
+                    text = localText(
+                        fa = "پیشنهاد: برای نصب پایدارتر، بهتر است از سرور خام و تازه استفاده کنید. برنامه‌ها یا پنل‌های قبلی ممکن است با پورت‌ها، سرویس‌ها یا دیتابیس نصب تداخل بسازند و باعث خطا یا توقف نصب شوند.",
+                        en = "Recommendation: for a more stable installation, use a fresh bare server when possible. Existing apps or panels can conflict with ports, services, or databases and may cause install failures.",
+                        ru = "Рекомендация: по возможности используйте чистый новый сервер. Старые приложения или панели могут конфликтовать с портами, службами или базами данных и вызывать ошибки установки.",
+                        zh = "建议：尽量使用全新的空服务器。已有应用或面板可能与端口、服务或数据库冲突，导致安装失败。"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+
                 val panel = SetupFlowRepository.current().targetPanel
                 val adapterAvailable =
                     panel != null &&
                         PanelInstallerRegistry.adapterFor(panel) != null
 
-                Button(
+                OutlinedButton(
                     onClick = {
-                        if (preflight.recommendedSwapGb > 0) confirmSwap = true
-                        else confirmInstall = true
+                        navController.navigate(
+                            if (isPlus) Routes.SwapManagement else Routes.PlusBenefits
+                        )
                     },
-                    enabled = adapterAvailable && !installing &&
-                        !creatingSwap &&
-                        (!hasExistingInstallation || existingPanelAction != null),
+                    enabled = !stageButtonsLocked,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(top = 16.dp)
                 ) {
                     Text(
+                        localText(
+                            fa = if (isPlus) "افزودن یا بررسی حافظه Swap" else "🔒 مدیریت Swap (Plus)",
+                            en = if (isPlus) "Add or check Swap memory" else "🔒 Manage Swap (Plus)",
+                            ru = "Добавить или проверить Swap",
+                            zh = "添加或检查交换内存"
+                        )
+                    )
+                }
+
+                Button(
+                    onClick = {
+                        if (preflight.recommendedSwapGb > 0 && !isPlus) {
+                            navController.navigate(Routes.PlusBenefits)
+                        } else if (preflight.recommendedSwapGb > 0) confirmSwap = true
+                        else confirmInstall = true
+                    },
+                    enabled = adapterAvailable && !stageButtonsLocked &&
+                        (!hasExistingInstallation || existingPanelAction != null),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                ) {
+                    Text(
                         if (adapterAvailable) {
                             localText(
-                                fa = if (preflight.recommendedSwapGb > 0) "ساخت Swap و ادامه نصب" else "ساخت Backup و نصب پنل",
-                                en = if (preflight.recommendedSwapGb > 0) "Create Swap and continue" else "Back up and install panel",
+                                fa = if (preflight.recommendedSwapGb > 0 && !isPlus) "🔒 برای ساخت Swap، Plus را فعال کنید" else if (preflight.recommendedSwapGb > 0) "ساخت Swap و ادامه نصب" else "ساخت Backup و نصب پنل",
+                                en = if (preflight.recommendedSwapGb > 0 && !isPlus) "🔒 Activate Plus to create Swap" else if (preflight.recommendedSwapGb > 0) "Create Swap and continue" else "Back up and install panel",
                                 ru = "Создать копию и установить",
                                 zh = "备份并安装面板"
                             )
@@ -612,17 +715,19 @@ fun InstallationPreflightScreen(navController: NavController) {
                     .padding(12.dp)
             ) {
                 Text(
-                    text = liveLogs.joinToString("\n"),
+                    text = safeLiveLogText,
                     fontFamily = FontFamily.Monospace,
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFFE8EDF6)
+                    color = Color(0xFFE8EDF6),
+                    maxLines = 120,
+                    overflow = TextOverflow.Clip
                 )
             }
         }
 
         installationEvents.forEach { event ->
             Text(
-                text = "• ${event.message}",
+                text = "• ${TerminalLogDisplayPolicy.prepare(event.message, maxChars = 6_000, maxLines = 80)}",
                 color =
                     when (event.successful) {
                         true -> MaterialTheme.colorScheme.primary
@@ -633,9 +738,10 @@ fun InstallationPreflightScreen(navController: NavController) {
             )
         }
 
-        if (canResume && !installing && !installationSucceeded) {
+        if (canResume && !operationInProgress && !installationSucceeded) {
             Button(
                 onClick = { startInstallation(resume = true) },
+                enabled = !operationInProgress,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp)
             ) {
                 Text(
@@ -685,5 +791,12 @@ fun InstallationPreflightScreen(navController: NavController) {
 
         // Keeps the last status and action comfortably above gesture navigation.
         Spacer(modifier = Modifier.height(32.dp))
+    }
+        WizardBackButton(
+            onBack = navController::popBackStack,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 8.dp, end = 16.dp)
+        )
     }
 }

@@ -1,0 +1,129 @@
+/* ================= Splash ================= */
+.splash{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:var(--sp-5);text-align:center}
+.splash-mark{
+  width:110px;height:110px;border-radius:36px;display:grid;place-items:center;
+  background:var(--grad-glass);border:1px solid var(--line-strong);
+  box-shadow:0 0 60px rgba(34,211,238,.22);
+  animation:float 3.4s var(--ease) infinite;
+}
+.splash-mark svg{width:62px;height:62px}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+.splash h1{font-size:23px;font-weight:800;letter-spacing:.3px}
+.splash .slogan{font-size:12.5px;color:var(--tx-2);line-height:2;max-width:290px}
+.splash .ver{font-size:10.5px;color:var(--tx-3);font-family:var(--font-mono)}
+
+/* ================= Plan comparison table ================= */
+.cmp{border:1px solid var(--line);border-radius:var(--r-lg);overflow:hidden}
+.cmp-row{display:grid;grid-template-columns:1fr 62px 62px;align-items:center;gap:var(--sp-2);padding:11px var(--sp-4)}
+.cmp-row + .cmp-row{border-top:1px solid var(--line)}
+.cmp-row.head{background:var(--bg-2);font-size:11px;font-weight:800;color:var(--tx-3)}
+.cmp-row .ft{font-size:12px;color:var(--tx-2);line-height:1.6}
+.cmp-row .c{text-align:center}
+.cmp-row .c svg{width:15px;height:15px}
+.cmp-row .c.y{color:var(--green)}
+.cmp-row .c.n{color:var(--tx-3)}
+.cmp-row .c small{font-size:10px;color:var(--tx-3);font-weight:700}
+
+/* ================= Preflight grid ================= */
+.pf-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-2)}
+.pf{
+  padding:var(--sp-3);border-radius:var(--r-md);
+  background:var(--bg-2);border:1px solid var(--line);
+}
+.pf .lb{font-size:10.5px;color:var(--tx-3);font-weight:700;display:flex;align-items:center;gap:6px}
+.pf .lb svg{width:13px;height:13px}
+.pf .vl{font-size:13px;font-weight:800;margin-top:7px;overflow-wrap:anywhere}
+.pf.ok{border-color:rgba(16,185,129,.28)}
+.pf.ok .vl{color:#6EE7B7}
+.pf.warn{border-color:rgba(245,158,11,.3)}
+.pf.warn .vl{color:#FCD34D}
+.pf.bad{border-color:rgba(239,68,68,.3)}
+.pf.bad .vl{color:#FCA5A5}
+.pf.full{grid-column:1/-1}
+
+/* ================= Panel picker ================= */
+.panels{display:grid;grid-template-columns:1fr 1fr;gap:var(--sp-2)}
+.panel-pick{
+  padding:var(--sp-4) var(--sp-3);border-radius:var(--r-md);text-align:center;
+  background:var(--bg-2);border:1px solid var(--line);
+  transition:all var(--dur) var(--ease);
+}
+.panel-pick:hover{border-color:var(--line-strong);background:var(--surface-2)}
+.panel-pick .lg{
+  width:44px;height:44px;margin:0 auto var(--sp-3);border-radius:14px;
+  display:grid;place-items:center;font-weight:800;font-size:15px;
+  background:var(--grad-glass);border:1px solid var(--line);
+}
+.panel-pick b{display:block;font-size:13px;font-weight:800}
+.panel-pick span{display:block;font-size:10.5px;color:var(--tx-3);margin-top:5px;line-height:1.6}
+.panel-pick[aria-pressed="true"]{border-color:var(--cyan);background:var(--cyan-soft)}
+.panel-pick[aria-pressed="true"] .lg{background:var(--grad-cyan);color:var(--tx-inv);border-color:transparent}
+.panel-locked{
+  grid-column:1/-1;margin-top:var(--sp-2);padding:var(--sp-3);
+  border-radius:var(--r-md);border:1px dashed var(--line);
+  font-size:11px;color:var(--tx-3);line-height:1.8;text-align:center;
+}
+
+/* ================= Terminal ================= */
+.term{display:flex;flex-direction:column;gap:var(--sp-3);height:100%}
+.term-out{
+  flex:1;min-height:230px;background:#050A12;border:1px solid var(--line);
+  border-radius:var(--r-md);padding:var(--sp-3);overflow-y:auto;
+  font-family:var(--font-mono);font-size:11px;line-height:1.9;direction:ltr;text-align:left;
+  color:#94A3B8;white-space:pre-wrap;overflow-wrap:anywhere;
+}
+.term-out .p{color:#67E8F9}
+.term-out .o{color:#CBD5E1}
+.term-keys{display:flex;gap:5px;flex-wrap:wrap}
+.tkey{
+  padding:6px 10px;border-radius:8px;font-family:var(--font-mono);font-size:11px;
+  background:var(--surface-2);border:1px solid var(--line);color:var(--tx-2);
+}
+.tkey:hover{background:var(--surface-3);color:var(--tx-1)}
+.term-in{display:flex;gap:var(--sp-2);align-items:flex-end}
+.term-in .control{flex:1}
+.term-in .btn{width:auto;flex:0 0 auto;min-height:46px}
+
+/* ================= Config / inbound cards ================= */
+.cfg{
+  padding:var(--sp-4);border-radius:var(--r-md);
+  background:var(--bg-2);border:1px solid var(--line);
+}
+.cfg + .cfg{margin-top:var(--sp-2)}
+.cfg-top{display:flex;align-items:center;gap:var(--sp-3)}
+.cfg-top .nm{flex:1;min-width:0}
+.cfg-top .nm b{display:block;font-size:13px;font-weight:800}
+.cfg-top .nm span{display:block;font-size:10.5px;color:var(--tx-3);margin-top:4px;font-family:var(--font-mono);direction:ltr}
+.cfg-stats{display:flex;gap:var(--sp-4);margin-top:var(--sp-3);padding-top:var(--sp-3);border-top:1px solid var(--line)}
+.cfg-stat{flex:1;min-width:0}
+.cfg-stat .lb{font-size:10px;color:var(--tx-3);font-weight:700}
+.cfg-stat .vl{font-size:13px;font-weight:800;font-family:var(--font-mono);margin-top:4px}
+.cfg-stat .vl.ok{color:#6EE7B7}
+.cfg-stat .vl.warn{color:#FCD34D}
+.cfg-stat .vl.bad{color:#FCA5A5}
+.link-box{
+  margin-top:var(--sp-3);padding:10px var(--sp-3);border-radius:var(--r-sm);
+  background:#060B14;border:1px solid var(--line);
+  font-family:var(--font-mono);font-size:10px;line-height:1.7;color:#94A3B8;
+  direction:ltr;text-align:left;overflow-wrap:anywhere;max-height:66px;overflow:hidden;position:relative;
+}
+
+/* ================= Payment ================= */
+.pay-amount{text-align:center;padding:var(--sp-5) 0}
+.pay-amount .n{font-size:40px;font-weight:800;letter-spacing:-1px;background:var(--grad-gold);-webkit-background-clip:text;background-clip:text;color:transparent}
+.pay-amount .u{font-size:13px;color:var(--tx-2);font-weight:700;margin-top:5px}
+.pay-amount .fiat{font-size:11.5px;color:var(--tx-3);margin-top:9px}
+.qr{
+  width:150px;height:150px;margin:0 auto var(--sp-4);border-radius:var(--r-md);
+  display:grid;place-items:center;background:#fff;padding:10px;
+}
+.qr svg{width:100%;height:100%}
+
+/* ================= Domain / DNS guide ================= */
+.dns-table{border:1px solid var(--line);border-radius:var(--r-md);overflow:hidden;direction:ltr}
+.dns-row{display:grid;grid-template-columns:52px 1fr 1fr;gap:var(--sp-2);padding:10px var(--sp-3);align-items:center}
+.dns-row + .dns-row{border-top:1px solid var(--line)}
+.dns-row.head{background:var(--bg-2);font-size:10px;font-weight:800;color:var(--tx-3);letter-spacing:.6px}
+.dns-row .cell{font-family:var(--font-mono);font-size:11px;overflow-wrap:anywhere}
+.dns-row .cell.old{color:var(--tx-3);text-decoration:line-through}
+.dns-row .cell.new{color:#6EE7B7;font-weight:700}

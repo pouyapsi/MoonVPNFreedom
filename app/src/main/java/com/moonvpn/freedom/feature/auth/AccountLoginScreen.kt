@@ -74,9 +74,9 @@ fun AccountLoginScreen(
         WizardBackButton(onBack)
         Text(
             text = if (createAccount) {
-                localText("ساخت حساب MoonVPN", "Create MoonVPN account", "Создать аккаунт MoonVPN", "创建 MoonVPN 账户")
+                localText("ساخت حساب MoonGate", "Create MoonGate account", "Создать аккаунт MoonGate", "创建 MoonGate 账户")
             } else {
-                localText("ورود به MoonVPN", "Sign in to MoonVPN", "Войти в MoonVPN", "登录 MoonVPN")
+                localText("ورود به MoonGate", "Sign in to MoonGate", "Войти в MoonGate", "登录 MoonGate")
             },
             style = MaterialTheme.typography.headlineMedium
         )

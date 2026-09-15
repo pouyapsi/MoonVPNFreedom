@@ -1,0 +1,11 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DocsView from '../../views/DocsView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout locale="en" slug="docs" title={t.docs.title} description={t.docs.description}>
+  <DocsView locale="en" />
+</BaseLayout>

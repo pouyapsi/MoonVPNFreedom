@@ -28,28 +28,12 @@ object MarzbanPostInstallPlanFactory {
         Regex("^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
     private val emailPattern =
         Regex("^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,63}$")
-    private val usernamePattern = Regex("^[A-Za-z0-9_]{6,32}$")
+    private val usernamePattern = Regex("^[A-Za-z0-9_]{3,32}$")
 
     fun validAdminUsername(value: String): Boolean =
         usernamePattern.matches(value.trim())
 
-    fun normalizeAdminUsername(raw: String): String {
-        val normalized = raw.trim()
-            .lowercase()
-            .replace(Regex("[^a-z0-9_]"), "_")
-            .trim('_')
-            .ifBlank { "admin" }
-            .let { value ->
-                if (value.firstOrNull()?.isLetter() == true) value else "admin_$value"
-            }
-            .take(32)
-            .trimEnd('_')
-            .ifBlank { "admin" }
-        return when {
-            normalized.length >= 6 -> normalized
-            else -> ("${normalized}_admin").take(32).padEnd(6, '0')
-        }
-    }
+    fun normalizeAdminUsername(raw: String): String = raw.trim()
 
     fun create(
         rawDomain: String,
@@ -60,7 +44,7 @@ object MarzbanPostInstallPlanFactory {
         require(domainPattern.matches(domain)) { "A valid public domain is required." }
         require(emailPattern.matches(email.trim())) { "A valid ACME email is required." }
         require(usernamePattern.matches(credentials.username)) {
-            "Admin username must contain 6-32 letters, numbers, or underscores."
+            "Admin username must contain 3-32 letters, numbers, or underscores."
         }
         require(credentials.password.length >= 20) {
             "Admin password must contain at least 20 characters."

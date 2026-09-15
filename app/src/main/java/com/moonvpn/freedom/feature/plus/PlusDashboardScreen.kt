@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -20,42 +20,40 @@ import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
+import com.moonvpn.freedom.ui.components.LanguageSelector
+import com.moonvpn.freedom.feature.mirza.MirzaSetupButton
 
 @Composable
 fun PlusDashboardScreen(navController: NavController) {
+    val plus = LicenseRepository.isPlus()
+    val openPlusFeature: (String) -> Unit = { route ->
+        navController.navigate(if (plus) route else Routes.PlusBenefits)
+    }
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .navigationBarsPadding()
+            .safeDrawingPadding()
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        LanguageSelector()
         WizardBackButton(navController::popBackStack)
         Text(
-            localText("داشبورد Plus", "Plus dashboard", "Панель Plus", "Plus 控制面板"),
+            localText("MoonGate", "MoonGate", "MoonGate", "MoonGate"),
             style = MaterialTheme.typography.headlineMedium
         )
-        if (!LicenseRepository.isPlus()) {
-            Text(localText(
-                "برای استفاده از این بخش ابتدا Plus را فعال کنید.",
-                "Activate Plus before using this section.",
-                "Активируйте Plus, чтобы использовать этот раздел.",
-                "请先激活 Plus 才能使用此部分。"
-            ))
-            Button(
-                onClick = { navController.navigate(Routes.PlusBenefits) },
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(localText("مشاهده امکانات Plus", "View Plus features", "Возможности Plus", "查看 Plus 功能")) }
-            return@Column
-        }
-
         Text(localText(
-            "مدیریت سرورها، نصب پنل، Relay و ابزارهای تخصصی از این بخش انجام می‌شود.",
-            "Manage servers, panel installation, Relay and advanced tools here.",
-            "Здесь находятся управление серверами, установка панелей, Relay и расширенные инструменты.",
-            "在此管理服务器、安装面板、设置中继和使用高级工具。"
+            if (plus) "نصب پنل و همه ابزارهای مدیریتی فعال است." else "نصب رایگان مرزبان فعال است؛ قابلیت‌های قفل‌شده پس از خرید Plus باز می‌شوند.",
+            if (plus) "Panel installation and all management tools are active." else "Free Marzban installation is active; locked tools require Plus.",
+            if (plus) "Установка панелей и все инструменты управления активны." else "Бесплатная установка Marzban активна; закрытые функции требуют Plus.",
+            if (plus) "面板安装和所有管理工具均已启用。" else "免费 Marzban 安装可用；锁定功能需要 Plus。"
         ))
+
+        SmartVpnLauncherCard(
+            plus = plus,
+            onOpen = { openPlusFeature(Routes.SmartVpn) }
+        )
 
         Button(
             onClick = { navController.navigate(Routes.ServerAvailability) },
@@ -75,23 +73,34 @@ fun PlusDashboardScreen(navController: NavController) {
         }
 
         OutlinedButton(
-            onClick = { navController.navigate(Routes.SavedServers) },
+            onClick = { openPlusFeature(Routes.SavedServers) },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(localText("فهرست سرورها", "Saved servers", "Сохранённые серверы", "已保存的服务器")) }
+        ) { Text(localText(if (plus) "فهرست سرورها" else "🔒 فهرست سرورها (Plus)", if (plus) "Saved servers" else "🔒 Saved servers (Plus)", "Сохранённые серверы", "已保存的服务器")) }
 
         OutlinedButton(
-            onClick = { navController.navigate(Routes.SavedServers) },
+            onClick = { openPlusFeature(Routes.ConfigurationCheck) },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(localText("بررسی و بهینه‌سازی کانفیگ‌ها", "Check and optimize configurations", "Проверить и оптимизировать конфигурации", "检查并优化配置")) }
+        ) { Text(localText(if (plus) "بررسی و بهینه‌سازی کانفیگ‌ها" else "🔒 بررسی و بهینه‌سازی (Plus)", if (plus) "Check and optimize configurations" else "🔒 Check and optimize (Plus)", "Проверить и оптимизировать конфигурации", "检查并优化配置")) }
 
         OutlinedButton(
-            onClick = { navController.navigate(Routes.SavedServers) },
+            onClick = { openPlusFeature(Routes.SavedServers) },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(localText("تنظیم Relay", "Configure Relay", "Настроить Relay", "配置中继")) }
+        ) { Text(localText(if (plus) "تنظیم Relay" else "🔒 تنظیم Relay (Plus)", if (plus) "Configure Relay" else "🔒 Configure Relay (Plus)", "Настроить Relay", "配置中继")) }
 
         OutlinedButton(
-            onClick = { navController.navigate(Routes.ServerCleanup) },
+            onClick = { openPlusFeature(Routes.ServerCleanup) },
             modifier = Modifier.fillMaxWidth()
-        ) { Text(localText("پاک‌سازی برنامه‌های سرور", "Clean server applications", "Очистить приложения сервера", "清理服务器应用")) }
+        ) { Text(localText(if (plus) "پاک‌سازی برنامه‌های سرور" else "🔒 پاک‌سازی سرور (Plus)", if (plus) "Clean server applications" else "🔒 Clean server applications (Plus)", "Очистить приложения сервера", "清理服务器应用")) }
+
+        MirzaSetupButton(navController)
+
+        if (!plus) {
+            Button(
+                onClick = { navController.navigate(Routes.PlusBenefits) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(localText("خرید Plus و بازکردن همه امکانات", "Get Plus and unlock everything", "Купить Plus", "购买 Plus"))
+            }
+        }
     }
 }

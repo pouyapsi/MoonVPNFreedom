@@ -3,6 +3,7 @@ package com.moonvpn.freedom.feature.server
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,6 +21,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -40,6 +42,8 @@ fun SavedServersScreen(navController: NavController) {
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
     val current = ServerRepository.getServer()
     var expandedServerId by remember { mutableStateOf(current?.id.orEmpty()) }
+    val selectingForConfiguration =
+        navController.previousBackStackEntry?.destination?.route == Routes.ConfigurationCheck
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -133,15 +137,47 @@ fun SavedServersScreen(navController: NavController) {
             }
         }
         servers.forEach { server ->
+            val parentServer = if (server.isRelayServer) {
+                servers.firstOrNull { it.id == server.parentServerId }
+            } else null
+            val linkedRelays = if (server.isRelayServer) emptyList() else {
+                servers.filter { it.isRelayServer && it.parentServerId == server.id }
+            }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     val expanded = expandedServerId == server.id
-                    Text(
-                        server.name.ifBlank { server.domain.ifBlank { server.ip } },
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(server.ip)
-                    Text("Panel: ${server.panelName.ifBlank { "Unknown" }}")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                server.name.ifBlank { server.domain.ifBlank { server.ip } },
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                if (server.isRelayServer) "RELAY" else "MAIN",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                        Text(server.ip, style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (server.isRelayServer) {
+                        parentServer?.let { parent ->
+                            Text(localText(
+                                "ریلیِ سرور اصلی: ${parent.name.ifBlank { parent.ip }}",
+                                "Relay for main server: ${parent.name.ifBlank { parent.ip }}",
+                                "Relay основного сервера: ${parent.name.ifBlank { parent.ip }}",
+                                "主服务器的中继：${parent.name.ifBlank { parent.ip }}"
+                            ))
+                            Text("Panel: ${parent.panelName.ifBlank { "Not installed" }}")
+                            if (parent.domain.isNotBlank()) Text("Domain: ${parent.domain}")
+                        }
+                    } else {
+                        Text("Panel: ${server.panelName.ifBlank { "Not installed" }}")
+                    }
                     if (server.panelUrl.isNotBlank()) {
                         Text(
                             text = server.panelUrl,
@@ -151,7 +187,61 @@ fun SavedServersScreen(navController: NavController) {
                             }
                         )
                     }
-                    if (server.domain.isNotBlank()) Text("Domain: ${server.domain}")
+                    if (!server.isRelayServer && server.domain.isNotBlank()) {
+                        Text("Domain: ${server.domain}")
+                    }
+                    val directDomain = parentServer?.directDomain ?: server.directDomain
+                    if (directDomain.isNotBlank()) {
+                        Text("Direct domain: $directDomain")
+                    }
+                    if (selectingForConfiguration) {
+                        Button(
+                            onClick = {
+                                ServerRepository.selectServer(server.id)
+                                navController.popBackStack()
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                localText(
+                                    "انتخاب برای بررسی و بهینه‌سازی",
+                                    "Select for check and optimization",
+                                    "Выбрать для проверки и оптимизации",
+                                    "选择进行检查和优化"
+                                )
+                            )
+                        }
+                    }
+                    if (linkedRelays.isNotEmpty()) {
+                        Text(
+                            localText("زیرمجموعه‌های Relay", "Relay child servers", "Дочерние Relay-серверы", "中继子服务器"),
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        linkedRelays.forEach { relay ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("• ${relay.name.ifBlank { "Relay" }}")
+                                Text(relay.ip)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    ServerRepository.selectServer(relay.id)
+                                    expandedServerId = relay.id
+                                    navController.navigate(Routes.ServerSettings)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(localText(
+                                    "باز کردن تنظیمات ریلی",
+                                    "Open Relay settings",
+                                    "Открыть настройки Relay",
+                                    "打开中继设置"
+                                ))
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = {
                             expandedServerId = if (expanded) "" else server.id
@@ -204,10 +294,29 @@ fun SavedServersScreen(navController: NavController) {
                     OutlinedButton(
                         onClick = {
                             ServerRepository.selectServer(server.id)
-                            navController.navigate(Routes.Relay)
+                            navController.navigate(Routes.ServerCleanup)
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text(localText("تنظیم ریلی برای این سرور", "Configure Relay for this server", "Настроить Relay для сервера", "为此服务器配置中继")) }
+                    ) {
+                        Text(
+                            localText(
+                                "پاک کردن برنامه‌های همین سرور",
+                                "Clean applications on this server",
+                                "Очистить приложения этого сервера",
+                                "清理此服务器上的应用"
+                            ),
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                    if (!server.isRelayServer) {
+                        OutlinedButton(
+                            onClick = {
+                                ServerRepository.selectServer(server.id)
+                                navController.navigate(Routes.Relay)
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(localText("تنظیم ریلی برای این سرور", "Configure Relay for this server", "Настроить Relay для сервера", "为此服务器配置中继")) }
+                    }
                     OutlinedButton(
                         onClick = { pendingDeleteId = server.id },
                         modifier = Modifier.fillMaxWidth()

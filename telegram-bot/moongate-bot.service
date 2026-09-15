@@ -1,0 +1,30 @@
+[Unit]
+Description=MoonGate Telegram store bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=moonbot
+Group=moonbot
+UMask=0077
+EnvironmentFile=/etc/moongate-bot/bot.env
+WorkingDirectory=/opt/moongate-bot
+ExecStart=/opt/moongate-bot/.venv/bin/python -m moonbot.main
+Restart=always
+RestartSec=5
+
+# The bot makes only outbound HTTPS calls (Telegram long polling, toncenter,
+# coingecko, the MoonGate API, the Anthropic API). It listens on no port, so
+# there is nothing to firewall and no webhook certificate to keep valid.
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/moongate-bot
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

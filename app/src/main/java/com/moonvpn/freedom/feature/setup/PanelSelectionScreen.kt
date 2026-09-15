@@ -8,20 +8,52 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.moonvpn.freedom.installer.PanelType
+import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
 
 @Composable
 fun PanelSelectionScreen(navController: NavController) {
+    val plus = LicenseRepository.isPlus()
+    var lockedPanel by remember { mutableStateOf<PanelCatalogEntry?>(null) }
+    lockedPanel?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { lockedPanel = null },
+            title = { Text(localText("نیاز به Plus", "Plus required", "Требуется Plus", "需要 Plus")) },
+            text = { Text(localText(
+                "نصب ${entry.title} فقط پس از خرید Plus فعال می‌شود. نصب رایگان مرزبان همچنان در دسترس است.",
+                "Installing ${entry.title} requires Plus. Free Marzban installation remains available.",
+                "Для установки ${entry.title} требуется Plus.",
+                "安装 ${entry.title} 需要 Plus。"
+            )) },
+            confirmButton = {
+                TextButton(onClick = {
+                    lockedPanel = null
+                    navController.navigate(Routes.PlusBenefits)
+                }) { Text(localText("خرید Plus", "Get Plus", "Купить Plus", "购买 Plus")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { lockedPanel = null }) {
+                    Text(localText("بعداً", "Not now", "Позже", "暂不"))
+                }
+            }
+        )
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -32,10 +64,16 @@ fun PanelSelectionScreen(navController: NavController) {
             style = MaterialTheme.typography.headlineSmall
         )
         Text(localText(
-            "در این نسخه ۴ پنل اصلی فعال است: مرزبان، پاسارگارد، 3x-ui و هیدیفای. پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند.",
-            "This version enables 4 primary panels: Marzban, PasarGuard, 3x-ui and Hiddify. More panels will be added in future updates.",
-            "Перед установкой проверьте возможности и ограничения.",
-            "安装前请查看功能和限制。"
+            "در نسخه اولیه ۳ پنل فعال است: مرزبان، پاسارگارد و 3x-ui. پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند.",
+            "The initial version enables 3 panels: Marzban, PasarGuard and 3x-ui. More panels will be added in future updates.",
+            "В первой версии доступны 3 панели: Marzban, PasarGuard и 3x-ui. Другие панели появятся в следующих обновлениях.",
+            "初始版本支持 3 个面板：Marzban、PasarGuard 和 3x-ui。其他面板将在后续更新中加入。"
+        ))
+        Text(localText(
+            "رتبه‌بندی پیشنهادی: 3x-ui ★★★★★، پاسارگارد ★★★★، مرزبان ★★★.",
+            "Suggested ranking: 3x-ui ★★★★★, PasarGuard ★★★★, Marzban ★★★.",
+            "Рейтинг: 3x-ui ★★★★★, PasarGuard ★★★★, Marzban ★★★.",
+            "建议排序：3x-ui ★★★★★，PasarGuard ★★★★，Marzban ★★★。"
         ))
         PanelCatalog.activeEntries.forEach { entry ->
             Card(modifier = Modifier.fillMaxWidth()) {
@@ -43,21 +81,39 @@ fun PanelSelectionScreen(navController: NavController) {
                     modifier = Modifier.padding(18.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
-                    Text(entry.title + if (entry.recommended) " ★" else "",
+                    Text("${entry.rank}. ${entry.title} ${"★".repeat(entry.stars)}" +
+                        if (entry.recommended) " — ${localText("پیشنهادی", "Recommended", "Рекомендуется", "推荐")}" else "",
                         style = MaterialTheme.typography.titleLarge)
+                    Text(
+                        panelRecommendation(entry.panel),
+                        color = MaterialTheme.colorScheme.primary
+                    )
                     Text("Capabilities: ${entry.capabilities.joinToString()}")
                     Text("Requirements: ${entry.requirements.joinToString()}")
                     Text("Limitations: ${entry.limitations.joinToString()}",
                         color = MaterialTheme.colorScheme.error)
                     OutlinedButton(
                         onClick = {
-                            SetupFlowRepository.selectTarget(entry.panel)
-                            navController.navigate(Routes.InboundSelection)
+                            when {
+                                plus -> {
+                                    SetupFlowRepository.selectTarget(entry.panel)
+                                    navController.navigate(Routes.InboundSelection)
+                                }
+                                entry.panel == PanelType.MARZBAN -> {
+                                    LicenseRepository.setFree()
+                                    SetupFlowRepository.startFreeInstall()
+                                    navController.navigate(Routes.SetupReview)
+                                }
+                                else -> lockedPanel = entry
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(localText(
-                            "انتخاب ${entry.title}", "Select ${entry.title}",
+                            if (!plus && entry.panel == PanelType.MARZBAN) "نصب رایگان ${entry.title}"
+                            else if (!plus) "🔒 ${entry.title} (Plus)" else "انتخاب ${entry.title}",
+                            if (!plus && entry.panel == PanelType.MARZBAN) "Install ${entry.title} free"
+                            else if (!plus) "🔒 ${entry.title} (Plus)" else "Select ${entry.title}",
                             "Выбрать ${entry.title}", "选择 ${entry.title}"
                         ))
                     }
@@ -68,3 +124,26 @@ fun PanelSelectionScreen(navController: NavController) {
 }
 
 internal fun PanelType.displayName(): String = PanelCatalog.entry(this).title
+
+@Composable
+private fun panelRecommendation(panel: PanelType): String = when (panel) {
+    PanelType.THREE_X_UI -> localText(
+        "انتخاب پیشنهادی برای کاربران Plus",
+        "Recommended first for Plus users",
+        "Первый рекомендуемый вариант для Plus",
+        "Plus 用户首选"
+    )
+    PanelType.PASARGUARD -> localText(
+        "انتخاب دوم پس از 3x-ui",
+        "Second choice after 3x-ui",
+        "Второй вариант после 3x-ui",
+        "3x-ui 之后的第二选择"
+    )
+    PanelType.MARZBAN -> localText(
+        "گزینه ساده‌تر و مناسب مسیر رایگان",
+        "Simpler option and the free-path panel",
+        "Более простой вариант для бесплатного режима",
+        "更简单，适合免费路径"
+    )
+    else -> ""
+}

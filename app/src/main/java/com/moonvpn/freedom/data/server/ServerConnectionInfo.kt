@@ -10,5 +10,7 @@ data class ServerConnectionInfo(
     val panelUsername: String? = null,
     val panelPassword: String? = null,
     val marzbanTelegramChatId: String? = null,
-    val marzbanTelegramBotToken: String? = null
+    val marzbanTelegramBotToken: String? = null,
+    val directDomain: String? = null,
+    val hasRelay: Boolean = false
 )

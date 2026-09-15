@@ -7,7 +7,7 @@ import com.moonvpn.freedom.data.server.ServerConnectionInfo
 
 data class ServerCleanupResult(val success: Boolean, val message: String, val details: String = "")
 
-/** Removes only application stacks managed by MoonVPN, preserving the OS and remote access. */
+/** Removes only application stacks managed by MoonGate, preserving the OS and remote access. */
 class ServerCleanupService(
     private val executor: SshCommandExecutor = SshCommandExecutor()
 ) {
@@ -49,7 +49,7 @@ class ServerCleanupService(
                 docker ps -a --format '{{.ID}} {{.Image}}' 2>/dev/null | awk \
                   '${'$'}2 ~ /^(pasarguard\/(panel|node)|ghcr.io\/gozargah\/marzban|remnawave\/)/ {print ${'$'}1}' | \
                   xargs -r docker rm -f >/dev/null 2>&1 || true
-                # Revoke only ports recorded by MoonVPN before deleting its state file.
+                # Revoke only ports recorded by MoonGate before deleting its state file.
                 if [ -s /var/lib/moonvpn/pasarguard-provisioning.json ]; then
                   python3 - <<'PY_CLEANUP_PORTS' > /tmp/moonvpn-cleanup-ports
                 import json

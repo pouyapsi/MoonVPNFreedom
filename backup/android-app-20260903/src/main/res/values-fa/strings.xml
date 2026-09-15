@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MoonGate</string>
+    <string name="freedom_for_everyone">اینترنت آزاد برای همه</string>
+    <string name="choose_language">انتخاب زبان</string>
+    <string name="choose_plan">انتخاب نوع استفاده</string>
+    <string name="free">رایگان</string>
+    <string name="plus">پلاس</string>
+</resources>

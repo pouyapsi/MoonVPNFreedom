@@ -60,6 +60,14 @@ class TcpTuningRollbackService(
                 }
             }
 
+        snapshot.activeQdiscSnapshotBase64?.let {
+            if (!it.matches(Regex("[A-Za-z0-9+/=]{1,65536}"))) {
+                return TcpTuningRollbackResult(false, "Invalid active queue rollback snapshot.")
+            }
+        }
+        val activeRollback = snapshot.activeQdiscSnapshotBase64?.let {
+            ActiveQdiscCommands.command("restore", it)
+        }.orEmpty()
         val result =
             executor.executeDetailedAsRoot(
                 server = server,
@@ -67,7 +75,7 @@ class TcpTuningRollbackService(
                     """
                     set -e
                     ${commands.joinToString("\n")}
-                    """.trimIndent()
+                    """.trimIndent() + "\n" + activeRollback
             )
 
         return TcpTuningRollbackResult(

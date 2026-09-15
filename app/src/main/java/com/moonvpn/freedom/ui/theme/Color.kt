@@ -3,15 +3,15 @@ package com.moonvpn.freedom.ui.theme
 import androidx.compose.ui.graphics.Color
 
 // Moon Freedom Base Palette
-val Purple80 = Color(0xFFD0BCFF)
+val Purple80 = Color(0xFFD7C2FF)
 val PurpleGrey80 = Color(0xFFCCC2DC)
 val Pink80 = Color(0xFFEFB8C8)
 
-val Purple40 = Color(0xFF6650a4)
-val PurpleGrey40 = Color(0xFF625b71)
+val Purple40 = Color(0xFF58369A)
+val PurpleGrey40 = Color(0xFF51485D)
 val Pink40 = Color(0xFF7D5260)
 
-// Moon VPN Dark Theme (Primary Space Theme)
+// MoonGate Dark Theme (Primary Space Theme)
 val DarkBackground = Color(0xFF0F172A) // Slate 900
 val DarkSurface = Color(0xFF1E293B)    // Slate 800
 val DarkCard = Color(0xFF334155)       // Slate 700

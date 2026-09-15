@@ -22,7 +22,8 @@ data class DeliveryReport(
     val selectedPath: ConnectionPath,
     val healthChecks: List<HealthCheck>,
     val testUserDeleted: Boolean,
-    val ready: Boolean
+    val ready: Boolean,
+    val subscriptionUrl: String = ""
 )
 
 object DeliveryRepository {

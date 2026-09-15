@@ -4,6 +4,8 @@ import com.moonvpn.freedom.installer.PanelType
 
 enum class TunnelProtocol(val title: String, val transport: String, val needsTls: Boolean) {
     VLESS_REALITY("VLESS + Reality", "TCP", false),
+    VLESS_WEBSOCKET("VLESS + WebSocket", "TCP", true),
+    VLESS_TLS("VLESS + TLS", "TCP", true),
     VLESS_XHTTP("VLESS + XHTTP", "TCP", true),
     VLESS_GRPC("VLESS + gRPC", "TCP", true),
     VMESS_WEBSOCKET("VMess + WebSocket", "TCP", true),

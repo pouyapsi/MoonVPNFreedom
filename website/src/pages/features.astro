@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import FeaturesView from '../views/FeaturesView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout
+  locale="fa"
+  slug="features"
+  title={t.features.title}
+  description={t.features.description}
+>
+  <FeaturesView locale="fa" />
+</BaseLayout>

@@ -1,0 +1,132 @@
+---
+/**
+ * Home page body. Shared by `/` (fa) and `/en` (en).
+ *
+ * Claims are limited to what the dictionaries state; there are no metrics,
+ * testimonials or screenshots, because none have been published yet.
+ */
+import { dictionary } from '../i18n';
+import { localizePath, type Locale } from '../i18n/locales';
+import { SUPPORTED_PANELS } from '../data/site';
+import Wordmark from '../components/Wordmark.astro';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="hero">
+  <div class="shell hero__inner">
+    <div class="hero__copy">
+      <p class="hero__eyebrow">{t.common.tagline}</p>
+      <h1>
+        {t.home.heroTitleLine1}<br />
+        <span class="hero__accent">{t.home.heroTitleLine2}</span>
+      </h1>
+      <p class="lede">{t.home.heroLead}</p>
+      <div class="btn-row">
+        <a class="btn btn--primary" href={localizePath(locale, 'download')}>
+          {t.home.heroCta}
+        </a>
+        <a class="btn btn--ghost" href={localizePath(locale, 'features')}>
+          {t.home.heroSecondaryCta}
+        </a>
+      </div>
+    </div>
+
+    <div class="hero__art" role="img" aria-label={t.home.heroGraphicLabel}>
+      <Wordmark size={9} />
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <h2 class="panels__title">{t.home.panelsLabel}</h2>
+    <ul class="chips">
+      {
+        SUPPORTED_PANELS.map((panel) => (
+          <li>
+            <span class="chip">{locale === 'fa' ? panel.labelFa : panel.label}</span>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{t.home.valueTitle}</h2>
+      <p>{t.home.valueLead}</p>
+    </div>
+    <div class="grid">
+      {
+        t.home.valueCards.map((card) => (
+          <article class="card">
+            <h3>{card.title}</h3>
+            <p>{card.body}</p>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{t.home.workflowsTitle}</h2>
+      <p>{t.home.workflowsLead}</p>
+    </div>
+    <div class="grid">
+      {
+        t.home.workflows.map((item) => (
+          <article class="card">
+            <h3>{item.title}</h3>
+            <p>{item.body}</p>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell split">
+    <div>
+      <h2>{t.home.safetyTitle}</h2>
+      <p class="muted">{t.home.safetyLead}</p>
+    </div>
+    <ul class="ticks">
+      {t.home.safetyPoints.map((point) => <li>{point}</li>)}
+    </ul>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{t.home.screenshotsTitle}</h2>
+      <p>{t.home.screenshotsLead}</p>
+    </div>
+    <p class="placeholder">{t.home.screenshotsPlaceholder}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <div class="note">
+      <h3>{t.home.statusTitle}</h3>
+      <p>{t.home.statusLead}</p>
+      <div class="btn-row">
+        <a class="btn btn--ghost" href={localizePath(locale, 'status')}>{t.nav.status}</a>
+        <a class="btn btn--ghost" href={localizePath(locale, 'contact')}>{t.nav.contact}</a>
+      </div>
+    </div>
+  </div>
+</section>

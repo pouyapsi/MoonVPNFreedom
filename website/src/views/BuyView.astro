@@ -1,0 +1,533 @@
+---
+/**
+ * Plus purchase page.
+ *
+ * Flow: sign in → pick an enabled payment method → an order is created server-side
+ * → pay → either the on-chain check settles it, or (card transfer) the buyer sends
+ * the last four digits of their card for an admin to review.
+ *
+ * The method list is fetched with the session token, because the backend hides a
+ * method the account may not use: card transfer is limited to accounts with a long
+ * Plus history, so its card number is never sent to anyone else.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+import { localizePath } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+const accountPath = localizePath(locale, 'account');
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.buy.heading}</h1>
+    <p>{t.buy.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight" id="buy" data-locale={locale}>
+  <div class="shell account">
+    <!-- Signed out: the page cannot create an order, so it points at sign-in. -->
+    <div class="note note--warning" id="buy-signin">
+      <h3>{t.buy.signInRequired}</h3>
+      <p><a href={accountPath}>{t.buy.signInCta}</a></p>
+    </div>
+
+    <div id="buy-main" hidden>
+      <div class="card account__card">
+        <h2>{t.buy.planTitle}</h2>
+        <dl class="datalist">
+          <div>
+            <dt>{t.buy.planPriceLabel}</dt>
+            <dd id="buy-price">{t.common.notAvailable}</dd>
+          </div>
+          <div>
+            <dt>{t.pricing.rows.validity}</dt>
+            <dd>{t.buy.planPeriod}</dd>
+          </div>
+        </dl>
+        <p class="muted">{t.buy.planIncludes}</p>
+      </div>
+
+      <div class="card account__card">
+        <h2>{t.buy.methodsHeading}</h2>
+        <p class="muted">{t.buy.methodsLead}</p>
+
+        <p class="muted" id="methods-loading">{t.common.loading}</p>
+        <p class="muted" id="methods-empty" hidden>{t.buy.methodsEmpty}</p>
+        <p class="field__error" id="methods-error" role="alert"></p>
+
+        <form id="method-form" novalidate hidden>
+          <ul class="method-list" id="method-list"></ul>
+          <button class="btn btn--primary" type="submit" id="method-submit">
+            {t.buy.selectMethod}
+          </button>
+          <p class="field__error field__error--form" id="order-error" role="alert"></p>
+        </form>
+
+        <div class="note" id="card-tenure-note" hidden>
+          <p>{t.buy.cardTenureNotice}</p>
+        </div>
+      </div>
+
+      <!-- Created order: address, amount and the method-specific next step. -->
+      <div class="card account__card" id="order-card" hidden>
+        <h2 id="order-method-name"></h2>
+        <p class="muted" id="order-created-note">{t.buy.orderCreated}</p>
+
+        <dl class="datalist">
+          <div id="order-network-row" hidden>
+            <dt>{t.buy.networkLabel}</dt>
+            <dd id="order-network"></dd>
+          </div>
+          <div>
+            <dt id="order-address-label">{t.buy.addressLabel}</dt>
+            <dd id="order-address" class="mono-wrap"></dd>
+          </div>
+          <div>
+            <dt>{t.buy.amountLabel}</dt>
+            <dd id="order-amount"></dd>
+          </div>
+          <div>
+            <dt>{t.buy.memoLabel}</dt>
+            <dd id="order-memo" class="mono-wrap"></dd>
+          </div>
+        </dl>
+
+        <p class="muted" id="order-instructions"></p>
+        <p class="muted">{t.buy.memoNote}</p>
+
+        <!-- On-chain: the buyer asks the backend to look for the transaction. -->
+        <div id="onchain-block" hidden>
+          <h3>{t.buy.onchainVerifyTitle}</h3>
+          <p class="muted">{t.buy.onchainVerifyLead}</p>
+          <div class="btn-row">
+            <button class="btn btn--primary" type="button" id="verify-onchain">
+              {t.buy.onchainVerifyCta}
+            </button>
+          </div>
+          <p class="field__error" id="onchain-error" role="alert"></p>
+          <p class="field__success" id="onchain-success"></p>
+        </div>
+
+        <!-- Card transfer: four digits plus an optional bank reference. -->
+        <div id="receipt-block" hidden>
+          <h3>{t.buy.receiptTitle}</h3>
+          <p class="muted">{t.buy.receiptLead}</p>
+          <form id="receipt-form" novalidate>
+            <div class="field">
+              <label for="card-last4">{t.buy.cardLast4Label}</label>
+              <input
+                id="card-last4"
+                name="card_last4"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                maxlength="4"
+                required
+                aria-describedby="card-last4-hint card-last4-error"
+              />
+              <p class="field__hint" id="card-last4-hint">{t.buy.cardLast4Hint}</p>
+              <p class="field__error" id="card-last4-error" role="alert"></p>
+            </div>
+
+            <div class="field">
+              <label for="card-reference">{t.buy.referenceLabel}</label>
+              <input
+                id="card-reference"
+                name="reference"
+                type="text"
+                inputmode="numeric"
+                autocomplete="off"
+                maxlength="64"
+                aria-describedby="card-reference-hint"
+              />
+              <p class="field__hint" id="card-reference-hint">{t.buy.referenceHint}</p>
+            </div>
+
+            <button class="btn btn--primary" type="submit" id="receipt-submit">
+              {t.buy.receiptSubmit}
+            </button>
+            <p class="field__error field__error--form" id="receipt-error" role="alert"></p>
+            <p class="field__success" id="receipt-success"></p>
+          </form>
+        </div>
+      </div>
+
+      <div class="section__head account__servers-head">
+        <h2>{t.buy.ordersHeading}</h2>
+      </div>
+      <p class="muted" id="orders-empty" hidden>{t.buy.ordersEmpty}</p>
+      <p class="field__error" id="orders-error" role="alert"></p>
+      <div class="table-wrap" id="orders-wrap" hidden>
+        <table>
+          <caption>{t.buy.ordersHeading}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t.buy.orderDate}</th>
+              <th scope="col">{t.buy.orderMethod}</th>
+              <th scope="col">{t.buy.orderAmount}</th>
+              <th scope="col">{t.buy.orderStatus}</th>
+              <th scope="col">{t.buy.orderNote}</th>
+            </tr>
+          </thead>
+          <tbody id="orders-body"></tbody>
+        </table>
+      </div>
+
+      <div class="note note--warning">
+        <p>{t.buy.securityNotice}</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<script type="application/json" id="buy-strings" set:html={JSON.stringify({
+  methodNames: t.buy.methodNames,
+  networkLabel: t.buy.networkLabel,
+  addressLabel: t.buy.addressLabel,
+  cardNumberLabel: t.buy.cardNumberLabel,
+  selectMethod: t.buy.selectMethod,
+  creatingOrder: t.buy.creatingOrder,
+  onchainVerifyCta: t.buy.onchainVerifyCta,
+  onchainVerifying: t.buy.onchainVerifying,
+  onchainNotFound: t.buy.onchainNotFound,
+  receiptSubmit: t.buy.receiptSubmit,
+  receiptSubmitted: t.buy.receiptSubmitted,
+  methodsError: t.buy.methodsError,
+  ordersError: t.buy.ordersError,
+  statusPending: t.buy.statusPending,
+  statusAwaitingReview: t.buy.statusAwaitingReview,
+  statusPaid: t.buy.statusPaid,
+  statusRejected: t.buy.statusRejected,
+  statusExpired: t.buy.statusExpired,
+  errors: t.account.errors,
+  validation: t.account.validation,
+  notAvailable: t.common.notAvailable,
+})} />
+
+<script>
+  import {
+    ApiError,
+    createPlusOrder,
+    getToken,
+    listPaymentMethods,
+    myOrders,
+    submitReceipt,
+    verifyPlusOrder,
+    type PaymentMethod,
+    type PlusOrder,
+  } from '../lib/api';
+
+  interface Strings {
+    methodNames: Record<string, string>;
+    networkLabel: string;
+    addressLabel: string;
+    cardNumberLabel: string;
+    selectMethod: string;
+    creatingOrder: string;
+    onchainVerifyCta: string;
+    onchainVerifying: string;
+    onchainNotFound: string;
+    receiptSubmit: string;
+    receiptSubmitted: string;
+    methodsError: string;
+    ordersError: string;
+    statusPending: string;
+    statusAwaitingReview: string;
+    statusPaid: string;
+    statusRejected: string;
+    statusExpired: string;
+    errors: Record<string, string>;
+    validation: Record<string, string>;
+    notAvailable: string;
+  }
+
+  const root = document.getElementById('buy');
+  const stringsNode = document.getElementById('buy-strings');
+
+  if (root && stringsNode?.textContent) {
+    const strings = JSON.parse(stringsNode.textContent) as Strings;
+    const locale = root.dataset.locale === 'en' ? 'en-US' : 'fa-IR';
+    const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
+
+    const money = (value: number) =>
+      value.toLocaleString(locale, { style: 'currency', currency: 'USD' });
+
+    const statusText = (status: string): string =>
+      ({
+        pending: strings.statusPending,
+        awaiting_review: strings.statusAwaitingReview,
+        paid: strings.statusPaid,
+        rejected: strings.statusRejected,
+        expired: strings.statusExpired,
+      })[status] ?? status;
+
+    const methodName = (id: string) => strings.methodNames[id] ?? id;
+
+    const apiMessage = (error: unknown): string => {
+      const kind = error instanceof ApiError ? error.kind : 'unexpected';
+      return strings.errors[kind] ?? strings.errors.unexpected;
+    };
+
+    const setText = (id: string, text: string) => {
+      const node = el(id);
+      if (node) node.textContent = text;
+    };
+
+    let currentOrder: PlusOrder | null = null;
+
+    /* ---------- Order card ---------- */
+
+    const renderOrder = (order: PlusOrder) => {
+      currentOrder = order;
+      setText('order-method-name', methodName(order.method_id));
+      setText('order-memo', order.memo);
+      setText('order-instructions', order.instructions);
+
+      const address = order.wallet ?? order.address;
+      setText('order-address', address || strings.notAvailable);
+      setText(
+        'order-address-label',
+        order.kind === 'manual' ? strings.cardNumberLabel : strings.addressLabel,
+      );
+
+      const networkRow = el('order-network-row');
+      if (networkRow) networkRow.hidden = !order.network;
+      setText('order-network', order.network);
+
+      setText(
+        'order-amount',
+        order.amount_ton !== null
+          ? `${order.amount_ton.toLocaleString(locale, { maximumFractionDigits: 4 })} · ${money(order.usd_price)}`
+          : money(order.usd_price),
+      );
+
+      const onchain = el('onchain-block');
+      const receipt = el('receipt-block');
+      if (onchain) onchain.hidden = order.kind !== 'onchain';
+      if (receipt) receipt.hidden = !order.needs_receipt;
+
+      const card = el('order-card');
+      if (card) card.hidden = false;
+      card?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    };
+
+    /* ---------- Methods ---------- */
+
+    const renderMethods = (methods: PaymentMethod[]) => {
+      const list = el('method-list');
+      const form = el('method-form');
+      const empty = el('methods-empty');
+      const tenureNote = el('card-tenure-note');
+      if (!list) return;
+
+      list.replaceChildren();
+      if (methods.length === 0) {
+        if (empty) empty.hidden = false;
+        if (form) form.hidden = true;
+        // The tenure rule is the most likely reason a method is missing, so it is
+        // explained rather than leaving an unexplained empty list.
+        if (tenureNote) tenureNote.hidden = false;
+        return;
+      }
+
+      for (const [index, method] of methods.entries()) {
+        const item = document.createElement('li');
+        const label = document.createElement('label');
+        label.className = 'method';
+
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'method';
+        input.value = method.id;
+        if (index === 0) input.checked = true;
+
+        const name = document.createElement('span');
+        name.className = 'method__name';
+        name.textContent = methodName(method.id);
+
+        const meta = document.createElement('span');
+        meta.className = 'method__meta';
+        meta.textContent = method.network || method.instructions || '';
+
+        label.append(input, name);
+        if (meta.textContent) label.append(meta);
+        item.append(label);
+        list.append(item);
+      }
+
+      if (form) form.hidden = false;
+      if (tenureNote) {
+        tenureNote.hidden = methods.some((method) => method.id === 'card-to-card');
+      }
+    };
+
+    async function loadMethods() {
+      const loading = el('methods-loading');
+      const errorNode = el('methods-error');
+      if (errorNode) errorNode.textContent = '';
+      if (loading) loading.hidden = false;
+      try {
+        renderMethods(await listPaymentMethods());
+      } catch (error) {
+        if (errorNode) errorNode.textContent = `${strings.methodsError} ${apiMessage(error)}`;
+      } finally {
+        if (loading) loading.hidden = true;
+      }
+    }
+
+    /* ---------- Orders table ---------- */
+
+    async function loadOrders() {
+      const empty = el('orders-empty');
+      const wrap = el('orders-wrap');
+      const errorNode = el('orders-error');
+      const body = el<HTMLTableSectionElement>('orders-body');
+      if (errorNode) errorNode.textContent = '';
+
+      try {
+        const orders = await myOrders();
+        if (!body) return;
+        body.replaceChildren();
+
+        if (orders.length === 0) {
+          if (empty) empty.hidden = false;
+          if (wrap) wrap.hidden = true;
+          return;
+        }
+        if (empty) empty.hidden = true;
+
+        for (const order of orders) {
+          const row = document.createElement('tr');
+          const created = new Date(order.created_at);
+          const cells = [
+            Number.isNaN(created.getTime())
+              ? strings.notAvailable
+              : created.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' }),
+            methodName(order.method_id),
+            money(order.usd_price),
+            statusText(order.status),
+            order.admin_note ?? '',
+          ];
+          cells.forEach((text, index) => {
+            const cell = document.createElement(index === 0 ? 'th' : 'td');
+            if (index === 0) cell.setAttribute('scope', 'row');
+            // textContent only: an admin note is operator-supplied text.
+            cell.textContent = text;
+            row.append(cell);
+          });
+          body.append(row);
+        }
+        if (wrap) wrap.hidden = false;
+      } catch (error) {
+        if (errorNode) errorNode.textContent = `${strings.ordersError} ${apiMessage(error)}`;
+      }
+    }
+
+    /* ---------- Actions ---------- */
+
+    el<HTMLFormElement>('method-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const selected = document.querySelector<HTMLInputElement>('input[name="method"]:checked');
+      if (!selected) return;
+
+      const button = el<HTMLButtonElement>('method-submit');
+      const errorNode = el('order-error');
+      if (errorNode) errorNode.textContent = '';
+      if (button) {
+        button.disabled = true;
+        button.textContent = strings.creatingOrder;
+      }
+      try {
+        renderOrder(await createPlusOrder(selected.value));
+        void loadOrders();
+      } catch (error) {
+        if (errorNode) errorNode.textContent = apiMessage(error);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = strings.selectMethod;
+        }
+      }
+    });
+
+    el('verify-onchain')?.addEventListener('click', async () => {
+      if (!currentOrder) return;
+      const button = el<HTMLButtonElement>('verify-onchain');
+      const errorNode = el('onchain-error');
+      const successNode = el('onchain-success');
+      if (errorNode) errorNode.textContent = '';
+      if (successNode) successNode.textContent = '';
+      if (button) {
+        button.disabled = true;
+        button.textContent = strings.onchainVerifying;
+      }
+      try {
+        const order = await verifyPlusOrder(currentOrder.id);
+        renderOrder(order);
+        if (order.status === 'paid') {
+          if (successNode) successNode.textContent = strings.statusPaid;
+        } else if (errorNode) {
+          errorNode.textContent = strings.onchainNotFound;
+        }
+        void loadOrders();
+      } catch (error) {
+        if (errorNode) errorNode.textContent = apiMessage(error);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = strings.onchainVerifyCta;
+        }
+      }
+    });
+
+    el<HTMLFormElement>('receipt-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!currentOrder) return;
+
+      const last4 = (el<HTMLInputElement>('card-last4')?.value ?? '').trim();
+      const reference = (el<HTMLInputElement>('card-reference')?.value ?? '').trim();
+      const digitsError = el('card-last4-error');
+      if (!/^\d{4}$/.test(last4)) {
+        if (digitsError) digitsError.textContent = strings.validation.codeInvalid;
+        return;
+      }
+      if (digitsError) digitsError.textContent = '';
+
+      const button = el<HTMLButtonElement>('receipt-submit');
+      const errorNode = el('receipt-error');
+      const successNode = el('receipt-success');
+      if (errorNode) errorNode.textContent = '';
+      if (successNode) successNode.textContent = '';
+      if (button) button.disabled = true;
+      try {
+        renderOrder(await submitReceipt(currentOrder.id, last4, reference));
+        if (successNode) successNode.textContent = strings.receiptSubmitted;
+        void loadOrders();
+      } catch (error) {
+        if (errorNode) errorNode.textContent = apiMessage(error);
+      } finally {
+        if (button) button.disabled = false;
+      }
+    });
+
+    /* ---------- Entry ---------- */
+
+    // The session lives in module scope, so a reload lands here signed out. That is
+    // the same trade-off the account page makes, and it is stated on that page.
+    if (getToken()) {
+      const signin = el('buy-signin');
+      const main = el('buy-main');
+      if (signin) signin.hidden = true;
+      if (main) main.hidden = false;
+      void loadMethods();
+      void loadOrders();
+    }
+  }
+</script>

@@ -1,0 +1,55 @@
+package com.moonvpn.freedom.data.ssh
+
+import com.jcraft.jsch.Session
+
+object SshSessionPool {
+    private val sessions = mutableMapOf<String, Session>()
+
+    @Synchronized
+    fun getOrConnect(
+        username: String,
+        password: String,
+        host: String,
+        port: Int,
+        timeoutMillis: Int
+    ): Session {
+        val normalizedHost = host.trim()
+        val key = key(username, password, normalizedHost, port)
+        sessions[key]?.takeIf { it.isConnected && it.isHealthy() }?.let { return it }
+        sessions.remove(key)?.let { runCatching { it.disconnect() } }
+
+        return SshSessionFactory.connect(
+            username = username,
+            password = password,
+            host = normalizedHost,
+            port = port,
+            timeoutMillis = timeoutMillis,
+            serverAliveIntervalMillis = 5_000,
+            serverAliveCountMax = 12
+        ).also { session ->
+            sessions[key] = session
+        }
+    }
+
+    @Synchronized
+    fun invalidate(session: Session?) {
+        if (session == null) return
+        sessions.entries.removeAll { it.value == session }
+        runCatching { session.disconnect() }
+    }
+
+    @Synchronized
+    fun disconnectAll() {
+        sessions.values.forEach { runCatching { it.disconnect() } }
+        sessions.clear()
+    }
+
+    private fun key(username: String, password: String, host: String, port: Int): String =
+        "${username}@${host}:${port}#${password.hashCode()}"
+
+    private fun Session.isHealthy(): Boolean =
+        runCatching {
+            sendKeepAliveMsg()
+            true
+        }.getOrDefault(false)
+}

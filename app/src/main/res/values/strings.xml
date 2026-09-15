@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string name="app_name">Moon VPN Freedom</string>
-    <string name="app_slogan">Freedom For Everyone</string>
-    <string name="freedom_for_everyone">Freedom for everyone</string>
+    <string name="app_name">MoonGate</string>
+    <string name="app_slogan">Smart Server &amp; Panel Management</string>
+    <string name="freedom_for_everyone">Your secure gateway to every server</string>
     <string name="choose_language">Choose language</string>
     <string name="choose_plan">Choose plan</string>
     <string name="free">Free</string>

@@ -1,0 +1,98 @@
+---
+/**
+ * The single HTML shell for every page.
+ *
+ * Responsibilities: `<html lang/dir>`, canonical + hreflang alternates, the skip
+ * link, header and footer. Pages pass a locale, a slug and the page title/description
+ * so nothing about the document head is repeated per page.
+ */
+import Header from '../components/Header.astro';
+import Footer from '../components/Footer.astro';
+import { dictionary } from '../i18n';
+import {
+  DIRECTION,
+  HTML_LANG,
+  LOCALES,
+  localizePath,
+  type Locale,
+} from '../i18n/locales';
+import { SITE_ORIGIN } from '../data/site';
+import '../styles/tokens.css';
+import '../styles/layout.css';
+
+interface Props {
+  locale: Locale;
+  /** Locale-independent slug: `''` for home, `features`, `docs`, … */
+  slug: string;
+  title: string;
+  description: string;
+  /** Set on /404 so crawlers do not index it. */
+  noindex?: boolean;
+}
+
+const { locale, slug, title, description, noindex = false } = Astro.props;
+const t = dictionary(locale);
+
+const origin = Astro.site?.origin ?? SITE_ORIGIN;
+const canonical = new URL(localizePath(locale, slug), origin).href;
+const alternates = LOCALES.map((code) => ({
+  hreflang: HTML_LANG[code],
+  href: new URL(localizePath(code, slug), origin).href,
+}));
+
+/** The suffix is dropped when the page title already is the brand. */
+const documentTitle = title.includes(t.meta.titleSuffix)
+  ? title
+  : `${title} — ${t.meta.titleSuffix}`;
+---
+
+<!doctype html>
+<html lang={HTML_LANG[locale]} dir={DIRECTION[locale]}>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{documentTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="color-scheme" content="light" />
+    <meta name="theme-color" content="#ffffff" />
+    <link rel="canonical" href={canonical} />
+    {
+      alternates.map((alternate) => (
+        <link rel="alternate" hreflang={alternate.hreflang} href={alternate.href} />
+      ))
+    }
+    <link
+      rel="alternate"
+      hreflang="x-default"
+      href={new URL(localizePath('fa', slug), origin).href}
+    />
+    {noindex && <meta name="robots" content="noindex, follow" />}
+
+    <link rel="icon" href="/app-icon.webp" type="image/webp" />
+    <link rel="apple-touch-icon" href="/app-icon.png" />
+    <link
+      rel="preload"
+      href="/fonts/Vazirmatn-Regular.woff2"
+      as="font"
+      type="font/woff2"
+      crossorigin
+    />
+
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content={t.common.brand} />
+    <meta property="og:title" content={documentTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:locale" content={locale === 'fa' ? 'fa_IR' : 'en_US'} />
+    <meta name="twitter:card" content="summary" />
+  </head>
+
+  <body>
+    <a class="skip-link" href="#main">{t.common.skipToContent}</a>
+    <Header locale={locale} slug={slug} />
+    <main id="main">
+      <slot />
+    </main>
+    <Footer locale={locale} />
+  </body>
+</html>

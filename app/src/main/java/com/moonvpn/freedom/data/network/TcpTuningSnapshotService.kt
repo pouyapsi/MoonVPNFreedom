@@ -19,6 +19,7 @@ class TcpTuningSnapshotService(
         val persistent = executor.executeDetailedAsRoot(
             server = server,
             command = """
+                printf 'DEFAULT_QDISC=%s\n' "${'$'}(sysctl -n net.core.default_qdisc)"
                 if [ -f /etc/sysctl.d/99-moonvpn-optimization.conf ]; then
                     printf 'EXISTS=true\nCONTENT='
                     base64 -w0 /etc/sysctl.d/99-moonvpn-optimization.conf
@@ -38,11 +39,14 @@ class TcpTuningSnapshotService(
             if (split <= 0) null else line.substring(0, split) to line.substring(split + 1)
         }.toMap()
 
+        val active = executor.executeDetailedAsRoot(server, ActiveQdiscCommands.command("snapshot"))
+        check(active.success) { active.stderr.ifBlank { "Could not safely snapshot the active network queue." } }
         return TcpTuningSnapshot(
+            activeQdiscSnapshotBase64 = active.stdout.trim(),
             congestionControl =
                 status.currentCongestionControl,
             qdisc =
-                status.currentQdisc,
+                values["DEFAULT_QDISC"],
             persistentConfigExisted = values["EXISTS"].equals("true", true),
             persistentConfigBase64 = values["CONTENT"]?.takeIf(String::isNotBlank)
         )

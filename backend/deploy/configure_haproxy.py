@@ -1,11 +1,11 @@
 from pathlib import Path
 
-DOMAIN = "moonvpnmanager.digshop.org"
+DOMAIN = "moongate.digshop.org"
 CONFIG = Path("/etc/haproxy/haproxy.cfg")
 
 text = CONFIG.read_text()
 if "fe_moonvpn_tls_local" in text or "be_moonvpn_tls" in text:
-    raise SystemExit("MoonVPN TLS route already exists; refusing duplicate edit.")
+    raise SystemExit("MoonGate TLS route already exists; refusing duplicate edit.")
 
 old_http = (
     f"    acl moonvpn_api_host hdr(host) -i {DOMAIN}\n"
@@ -18,7 +18,7 @@ new_http = (
     "    use_backend be_moonvpn_http if moonvpn_api_host moonvpn_acme\n"
 )
 if old_http not in text:
-    raise SystemExit("Expected MoonVPN HTTP ACL not found; no edit made.")
+    raise SystemExit("Expected MoonGate HTTP ACL not found; no edit made.")
 text = text.replace(old_http, new_http, 1)
 
 old_tls = "frontend fe_443\n    bind *:443\n"
@@ -36,13 +36,13 @@ if old_tls not in text:
 text = text.replace(old_tls, new_tls, 1)
 
 text += """
-# MoonVPN API: SNI-selected TLS termination on loopback.
+# MoonGate API: SNI-selected TLS termination on loopback.
 backend be_moonvpn_tls
     mode tcp
     server moonvpn_tls_local 127.0.0.1:9443 check
 
 frontend fe_moonvpn_tls_local
-    bind 127.0.0.1:9443 ssl crt /etc/haproxy/moonvpn-certs/moonvpnmanager.pem alpn h2,http/1.1
+    bind 127.0.0.1:9443 ssl crt /etc/haproxy/moongate-certs/moongate.pem alpn h2,http/1.1
     mode http
     option forwardfor
     http-request set-header X-Forwarded-Proto https

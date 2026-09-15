@@ -3,7 +3,11 @@ package com.moonvpn.freedom.feature.server
 import com.moonvpn.freedom.data.model.ServerInfo
 import com.moonvpn.freedom.data.network.SshCommandExecutor
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.installer.PanelInstallerRegistry
 import com.moonvpn.freedom.installer.PanelType
+import com.moonvpn.freedom.provisioning.InboundChoice
+import com.moonvpn.freedom.provisioning.PanelCapabilityMatrix
+import com.moonvpn.freedom.provisioning.SecurePortAllocator
 import com.moonvpn.freedom.provisioning.TunnelProtocol
 
 data class ServerSettingsApplyResult(
@@ -19,17 +23,99 @@ class ServerSettingsApplyService(
     suspend fun apply(
         server: ServerInfo,
         newDomain: String,
-        requestedInbounds: Set<TunnelProtocol>
+        requestedInboundRecords: Set<String>
     ): ServerSettingsApplyResult {
         val panel = runCatching { PanelType.valueOf(server.panelName) }.getOrNull()
             ?: return ServerSettingsApplyResult(false, "The installed panel type is unknown.")
+        val normalizedDomain = newDomain.trim().lowercase()
+        if (!DOMAIN_REGEX.matches(normalizedDomain)) {
+            return ServerSettingsApplyResult(false, "Enter a valid domain.")
+        }
         return when (panel) {
-            PanelType.HIDDIFY -> applyHiddify(server, newDomain, requestedInbounds)
+            PanelType.HIDDIFY -> applyHiddify(
+                server,
+                normalizedDomain,
+                requestedInboundRecords.toProtocols()
+            )
+            PanelType.MARZBAN,
+            PanelType.PASARGUARD,
+            PanelType.THREE_X_UI -> applyManagedPanel(
+                panel = panel,
+                server = server,
+                newDomain = normalizedDomain,
+                requestedInboundRecords = requestedInboundRecords
+            )
             else -> ServerSettingsApplyResult(
                 false,
                 "Safe server-side editing is not available for ${panel.name} yet. Nothing was changed in the app."
             )
         }
+    }
+
+    private suspend fun applyManagedPanel(
+        panel: PanelType,
+        server: ServerInfo,
+        newDomain: String,
+        requestedInboundRecords: Set<String>
+    ): ServerSettingsApplyResult {
+        val requestedInbounds = runCatching {
+            requestedInboundRecords.toInboundChoices(panel)
+        }.getOrElse { error ->
+            return ServerSettingsApplyResult(
+                success = false,
+                message = error.message ?: "The selected inbound list is invalid."
+            )
+        }
+        if (requestedInbounds.isEmpty()) {
+            return ServerSettingsApplyResult(false, "Select at least one inbound.")
+        }
+        val adapter = PanelInstallerRegistry.adapterFor(panel)
+            ?: return ServerSettingsApplyResult(false, "The selected panel adapter is not available.")
+        val connection = server.toConnectionInfo().copy(domain = newDomain)
+        val backup = runCatching { adapter.createBackup(connection) }.getOrElse { error ->
+            return ServerSettingsApplyResult(
+                success = false,
+                message = error.message ?: "A server backup could not be created, so no settings were changed."
+            )
+        }
+        val result = adapter.install(
+            server = connection,
+            requestedInbounds = requestedInbounds
+        )
+        if (!result.success) {
+            val rollback = runCatching { adapter.rollback(connection, backup) }.getOrElse { error ->
+                com.moonvpn.freedom.installer.PanelOperationResult(
+                    success = false,
+                    message = error.message ?: "Rollback failed."
+                )
+            }
+            val failure = result.details.trim().takeIf(String::isNotBlank)
+                ?.lineSequence()
+                ?.map(String::trim)
+                ?.filter(String::isNotBlank)
+                ?.toList()
+                ?.takeLast(10)
+                ?.joinToString("\n")
+                ?: result.message
+            val rollbackNote = if (rollback.success) {
+                "The previous panel configuration was restored."
+            } else {
+                "Automatic rollback also failed: ${rollback.message}"
+            }
+            return ServerSettingsApplyResult(
+                success = false,
+                message = "$failure\n$rollbackNote"
+            )
+        }
+        val verifiedInbounds = result.deliveryEvidence
+            ?.inbounds
+            ?.takeIf { it.isNotEmpty() }
+            ?: requestedInbounds
+        return ServerSettingsApplyResult(
+            success = true,
+            message = "${panel.name} inbound settings were applied and verified.",
+            installedInbounds = verifiedInbounds.toRecords()
+        )
     }
 
     private suspend fun applyHiddify(
@@ -127,6 +213,10 @@ class ServerSettingsApplyService(
 
     private fun hiddifySettings(protocol: TunnelProtocol): List<String> = when (protocol) {
         TunnelProtocol.VLESS_REALITY -> listOf("vless_enable", "reality_enable", "tcp_enable")
+        // VLESS WebSocket is currently free Marzban-only; do not expose it
+        // as a Hiddify setting until that panel profile is implemented.
+        TunnelProtocol.VLESS_WEBSOCKET -> emptyList()
+        TunnelProtocol.VLESS_TLS -> listOf("vless_enable", "tcp_enable")
         TunnelProtocol.VLESS_XHTTP -> listOf("vless_enable", "xhttp_enable")
         TunnelProtocol.VLESS_GRPC -> listOf("vless_enable", "grpc_enable")
         TunnelProtocol.VMESS_WEBSOCKET -> listOf("vmess_enable", "ws_enable")
@@ -152,8 +242,57 @@ class ServerSettingsApplyService(
         host = ip,
         username = sshUsername,
         password = sshPassword,
-        port = sshPort
+        port = sshPort,
+        domain = domain,
+        email = sslEmail,
+        panelUsername = panelUsername,
+        panelPassword = panelPassword,
+        marzbanTelegramChatId = marzbanTelegramChatId,
+        marzbanTelegramBotToken = marzbanTelegramBotToken,
+        directDomain = directDomain,
+        hasRelay = hasRelay
     )
+
+    private fun Set<String>.toProtocols(): Set<TunnelProtocol> =
+        mapNotNull { record ->
+            runCatching { TunnelProtocol.valueOf(record.substringBefore(':')) }
+                .getOrNull()
+        }.toSet()
+
+    private fun Set<String>.toInboundChoices(panel: PanelType): List<InboundChoice> {
+        val supported = PanelCapabilityMatrix.forPanel(panel).protocols +
+            if (panel == PanelType.MARZBAN) setOf(TunnelProtocol.VLESS_WEBSOCKET) else emptySet()
+        val reservedPorts = mapNotNull {
+            it.substringAfter(':', "").toIntOrNull()
+        }.toMutableSet()
+        val seenPorts = mutableSetOf<Int>()
+        val seenProtocols = mutableSetOf<TunnelProtocol>()
+        return mapNotNull { record ->
+            val protocol = runCatching {
+                TunnelProtocol.valueOf(record.substringBefore(':'))
+            }.getOrNull() ?: return@mapNotNull null
+            require(seenProtocols.add(protocol)) {
+                "${protocol.title} can only be selected once."
+            }
+            require(protocol in supported) {
+                "${panel.name} does not support ${protocol.title}."
+            }
+            val explicitPort = record.substringAfter(':', "").toIntOrNull()
+            val port = explicitPort
+                ?: SecurePortAllocator.allocate(1, reservedPorts + seenPorts).single()
+            require(port in 1024..65535) {
+                "${protocol.title} must use a port between 1024 and 65535."
+            }
+            require(seenPorts.add(port)) {
+                "Every inbound must use a unique port."
+            }
+            reservedPorts += port
+            InboundChoice(protocol, port)
+        }
+    }
+
+    private fun List<InboundChoice>.toRecords(): List<String> =
+        map { "${it.protocol.name}:${it.port}" }.distinct()
 
     private companion object {
         val DOMAIN_REGEX = Regex("^(?=.{1,253}${'$'})([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}${'$'}")

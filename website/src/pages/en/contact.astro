@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import ContactView from '../../views/ContactView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout
+  locale="en"
+  slug="contact"
+  title={t.contact.title}
+  description={t.contact.description}
+>
+  <ContactView locale="en" />
+</BaseLayout>

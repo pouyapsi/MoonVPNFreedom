@@ -1,0 +1,12 @@
+---
+// Persian home page (default locale, served from the site root).
+import BaseLayout from '../layouts/BaseLayout.astro';
+import HomeView from '../views/HomeView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout locale="fa" slug="" title={t.home.title} description={t.home.description}>
+  <HomeView locale="fa" />
+</BaseLayout>

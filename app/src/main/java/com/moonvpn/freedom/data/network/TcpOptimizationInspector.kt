@@ -74,8 +74,8 @@ class TcpOptimizationInspector(
         val currentCc =
             system.congestionControl
 
-        val currentQdisc =
-            system.qdisc
+        val activeQueue = executor.executeDetailedAsRoot(server, ActiveQdiscCommands.command("inspect"))
+        val currentQdisc = activeQueue.stdout.trim().takeIf { activeQueue.success && it.isNotBlank() }
 
         return TcpOptimizationStatus(
             bbrAvailable = bbrAvailable,

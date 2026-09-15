@@ -1,0 +1,4 @@
+# Pinned to the same versions the backend already uses, so one machine can host
+# both without two copies of a library.
+requests==2.32.4
+cryptography==45.0.6

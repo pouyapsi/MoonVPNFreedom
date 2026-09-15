@@ -19,10 +19,15 @@ from typing import Any
 import google.auth
 import requests
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-from fastapi import Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import PlainTextResponse
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile, status
+from fastapi.responses import FileResponse, PlainTextResponse
 from google.auth.transport.requests import AuthorizedSession
 from pydantic import BaseModel, Field
+
+from . import mailer
+from . import payments
+from .moongate_site import builtin_site_enabled
+from .moongate_site import router as moongate_site_router
 
 APP_VERSION = "0.1.0"
 FREE_VALIDITY_DAYS = 7
@@ -30,7 +35,12 @@ PLUS_VALIDITY_DAYS = 30
 PLUS_PRICE_NANO_TON = 4_000_000_000
 AUTH_SESSION_DAYS = 30
 PACKAGE_NAME = os.getenv("ANDROID_PACKAGE_NAME", "com.moonvpn.freedom")
-DB_PATH = Path(os.getenv("MOONVPN_DB_PATH", "/var/lib/moonvpn-backend/moonvpn.db"))
+DB_PATH = Path(
+    os.getenv(
+        "MOONGATE_DB_PATH",
+        os.getenv("MOONVPN_DB_PATH", "/var/lib/moongate-backend/moongate.db"),
+    )
+)
 MASTER_KEY = base64.urlsafe_b64decode(os.environ["MOONVPN_MASTER_KEY"])
 TOKEN_KEY = base64.urlsafe_b64decode(os.environ["MOONVPN_TOKEN_KEY"])
 DEVICE_HASH_KEY = base64.urlsafe_b64decode(os.environ["MOONVPN_DEVICE_HASH_KEY"])
@@ -44,25 +54,50 @@ PERMANENT_PLUS_EMAILS = {
     value.strip().lower()
     for value in os.getenv(
         "MOONVPN_PERMANENT_PLUS_EMAILS",
-        "pashaie.pouya@gmail.com",
+        "",
     ).split(",")
     if value.strip()
 }
 OWNER_USERNAME = os.getenv("MOONVPN_OWNER_USERNAME", "pouya").strip().lower()
 OWNER_PASSWORD_HASH = os.getenv("MOONVPN_OWNER_PASSWORD_HASH", "").strip()
+REQUIRE_EMAIL_VERIFICATION = (
+    os.getenv("MOONGATE_REQUIRE_EMAIL_VERIFICATION", "true").strip().lower() == "true"
+)
 ACME_WEBROOT = Path(
-    os.getenv("MOONVPN_ACME_WEBROOT", "/var/lib/moonvpn-backend/acme")
+    os.getenv(
+        "MOONGATE_ACME_WEBROOT",
+        os.getenv("MOONVPN_ACME_WEBROOT", "/var/lib/moongate-backend/acme"),
+    )
 ).resolve()
+
+# Uploaded release files live outside the web root so nginx cannot execute or list
+# them; every download is served by this process from a resolved, whitelisted path.
+RELEASE_DIR = Path(
+    os.getenv("MOONGATE_RELEASE_DIR", "/var/lib/moongate-backend/releases")
+).resolve()
+RELEASE_MAX_BYTES = int(os.getenv("MOONGATE_RELEASE_MAX_BYTES", str(200 * 1024 * 1024)))
+
+# Verification codes: short window, few attempts, and a floor between two sends so
+# the mail relay cannot be used as an amplifier.
+VERIFICATION_CODE_TTL_MINUTES = mailer.CODE_TTL_MINUTES
+VERIFICATION_MAX_ATTEMPTS = 5
+VERIFICATION_RESEND_SECONDS = 60
+PLUS_PRICE_USD_CENTS = 199
 
 if len(MASTER_KEY) != 32 or len(TOKEN_KEY) < 32 or len(DEVICE_HASH_KEY) < 32:
     raise RuntimeError("Backend keys must decode to at least 32 bytes; master key must be exactly 32 bytes.")
 
 app = FastAPI(
-    title="MoonVPN Freedom Backend",
+    title="MoonGate Backend",
     version=APP_VERSION,
     docs_url=None,
     redoc_url=None,
 )
+
+# The Astro site owns `/` and `/privacy` in production; the inline pages in
+# moongate_site.py are mounted only when a deployment has no static site.
+if builtin_site_enabled():
+    app.include_router(moongate_site_router)
 
 
 def utc_now() -> datetime:
@@ -248,29 +283,155 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL,
                 last_login_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS email_verifications (
+                email TEXT PRIMARY KEY,
+                code_hash TEXT NOT NULL,
+                purpose TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS payment_methods (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 0,
+                address TEXT NOT NULL DEFAULT '',
+                network TEXT NOT NULL DEFAULT '',
+                instructions TEXT NOT NULL DEFAULT '',
+                requires_plus_days INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS app_releases (
+                id TEXT PRIMARY KEY,
+                version_name TEXT NOT NULL,
+                version_code INTEGER NOT NULL,
+                file_name TEXT NOT NULL,
+                stored_name TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                release_notes_fa TEXT NOT NULL DEFAULT '',
+                release_notes_en TEXT NOT NULL DEFAULT '',
+                published_at TEXT NOT NULL,
+                is_current INTEGER NOT NULL DEFAULT 0
+            );
             """
         )
+
+        # Columns added after the first release. SQLite has no `ADD COLUMN IF NOT
+        # EXISTS`, so each one is attempted and a duplicate-column error ignored.
+        # `added` records which ones were new on this run, so a back-fill can run
+        # exactly once rather than on every restart.
+        added: set[tuple[str, str]] = set()
+        for table, column, definition in (
+            ("users", "role", "TEXT NOT NULL DEFAULT 'user'"),
+            ("users", "email_verified_at", "TEXT"),
+            ("users", "disabled_at", "TEXT"),
+            ("purchase_orders", "user_id", "TEXT"),
+            ("purchase_orders", "method_id", "TEXT"),
+            ("purchase_orders", "receipt_path", "TEXT"),
+            ("purchase_orders", "card_last4", "TEXT"),
+            ("purchase_orders", "reference", "TEXT"),
+            ("purchase_orders", "reviewed_by", "TEXT"),
+            ("purchase_orders", "reviewed_at", "TEXT"),
+            ("purchase_orders", "admin_note", "TEXT"),
+        ):
+            try:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                added.add((table, column))
+            except sqlite3.OperationalError as error:
+                if "duplicate column name" not in str(error).lower():
+                    raise
+
+        if ("users", "email_verified_at") in added:
+            # Accounts that existed before confirmation was introduced were created
+            # legitimately, and their owners never had a code to enter. Treating
+            # them as confirmed is the only correct answer: the alternative locks
+            # every existing user out of an installation that is being upgraded.
+            # This runs only on the release that adds the column.
+            connection.execute(
+                "UPDATE users SET email_verified_at=COALESCE(created_at, ?) "
+                "WHERE email_verified_at IS NULL",
+                (utc_now().isoformat(),),
+            )
+
+        connection.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS purchase_orders_user ON purchase_orders(user_id);
+            CREATE INDEX IF NOT EXISTS purchase_orders_status ON purchase_orders(status);
+            CREATE UNIQUE INDEX IF NOT EXISTS app_releases_one_current
+                ON app_releases(is_current) WHERE is_current = 1;
+            """
+        )
+
+        # Seeding never overwrites a row an admin has edited: a method already in the
+        # table keeps its address and on/off state, and a method added to the module
+        # later shows up (disabled) on the next restart.
+        now_iso = utc_now().isoformat()
+        for default in payments.PAYMENT_METHOD_DEFAULTS:
+            connection.execute(
+                """INSERT OR IGNORE INTO payment_methods
+                   (id, kind, enabled, address, network, instructions,
+                    requires_plus_days, sort_order, updated_at)
+                   VALUES (?, ?, ?, '', ?, '', ?, ?, ?)""",
+                (
+                    default.id,
+                    default.kind,
+                    1 if default.enabled_by_default else 0,
+                    default.network,
+                    default.requires_plus_days,
+                    default.sort_order,
+                    now_iso,
+                ),
+            )
+            # The tenure gate is policy, not admin-editable data, so it is re-applied.
+            connection.execute(
+                "UPDATE payment_methods SET requires_plus_days=?, kind=? WHERE id=?",
+                (default.requires_plus_days, default.kind, default.id),
+            )
+
         if OWNER_PASSWORD_HASH and PERMANENT_PLUS_EMAILS:
             owner_email = sorted(PERMANENT_PLUS_EMAILS)[0]
             existing = connection.execute(
-                "SELECT id FROM users WHERE email=? OR username=?",
-                (owner_email, OWNER_USERNAME),
+                "SELECT id FROM users WHERE email=?",
+                (owner_email,),
             ).fetchone()
-            if not existing:
+            if existing:
+                # The root account is controlled by the protected server
+                # environment. This also makes a credential rotation effective
+                # after a restart without storing plaintext anywhere.
+                connection.execute(
+                    "UPDATE users SET username=?, password_hash=? WHERE id=?",
+                    (OWNER_USERNAME, OWNER_PASSWORD_HASH, existing["id"]),
+                )
+            else:
                 connection.execute(
                     """INSERT INTO users
-                       (id, email, username, password_hash, created_at)
-                       VALUES (?, ?, ?, ?, ?)""",
+                       (id, email, username, password_hash, created_at, role, email_verified_at)
+                       VALUES (?, ?, ?, ?, ?, 'admin', ?)""",
                     (
                         str(uuid.uuid4()), owner_email, OWNER_USERNAME,
-                        OWNER_PASSWORD_HASH, utc_now().isoformat(),
+                        OWNER_PASSWORD_HASH, now_iso, now_iso,
                     ),
                 )
+
+        # The owner address is the admin by definition, and is treated as verified so
+        # a mail outage can never lock the only administrator out.
+        for owner_email in PERMANENT_PLUS_EMAILS:
+            connection.execute(
+                """UPDATE users
+                   SET role='admin',
+                       email_verified_at=COALESCE(email_verified_at, ?),
+                       disabled_at=NULL
+                   WHERE email=?""",
+                (now_iso, owner_email),
+            )
 
 
 @app.on_event("startup")
 def startup() -> None:
     initialize_database()
+    RELEASE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
 
 
 class IntegrityEnvelope(BaseModel):
@@ -351,6 +512,26 @@ class UserAuthResponse(BaseModel):
     expires_at: int | None = None
     permanent: bool = False
     message: str
+    role: str = "user"
+    plus_tenure_days: int = 0
+
+
+class VerificationPendingResponse(BaseModel):
+    """Returned when a code has been mailed and no session exists yet."""
+
+    status: str = "verification_required"
+    email: str
+    expires_in_minutes: int = VERIFICATION_CODE_TTL_MINUTES
+    message: str
+
+
+class EmailVerifyRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    code: str = Field(min_length=4, max_length=12)
+
+
+class EmailResendRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
 
 
 def account_plan(connection: sqlite3.Connection, user: sqlite3.Row) -> tuple[str, int | None, bool]:
@@ -365,6 +546,29 @@ def account_plan(connection: sqlite3.Connection, user: sqlite3.Row) -> tuple[str
         if expires > utc_now():
             return "plus", int(expires.timestamp() * 1000), False
     return "free", None, False
+
+
+def plus_tenure_days(connection: sqlite3.Connection, user: sqlite3.Row) -> int:
+    """
+    How long this account has held Plus, in days.
+
+    Measured from the creation of its Plus licence, not from the account's own
+    creation date, so buying Plus yesterday does not unlock a method reserved for
+    long-standing subscribers. A permanent-Plus owner is unrestricted.
+    """
+    if user["email"].lower() in PERMANENT_PLUS_EMAILS:
+        return 10_000
+    row = connection.execute(
+        "SELECT created_at FROM plus_licenses WHERE id=?",
+        (user["id"],),
+    ).fetchone()
+    if not row:
+        return 0
+    try:
+        created = datetime.fromisoformat(row["created_at"])
+    except (TypeError, ValueError):
+        return 0
+    return max(0, (utc_now() - created).days)
 
 
 def user_auth_response(
@@ -391,11 +595,130 @@ def user_auth_response(
         expires_at=expires_at,
         permanent=permanent,
         message=message,
+        role=user_role(user),
+        plus_tenure_days=plus_tenure_days(connection, user),
     )
 
 
-@app.post("/v1/auth/register", response_model=UserAuthResponse)
-def register_user(request: UserRegisterRequest) -> UserAuthResponse:
+def user_role(user: sqlite3.Row) -> str:
+    """Reads the role defensively: an older database may predate the column."""
+    try:
+        return (user["role"] or "user").strip().lower()
+    except (IndexError, KeyError):
+        return "user"
+
+
+def user_column(user: sqlite3.Row, column: str) -> Any:
+    try:
+        return user[column]
+    except (IndexError, KeyError):
+        return None
+
+
+def generate_verification_code() -> str:
+    """Six digits, uniformly drawn, leading zeros allowed."""
+    return f"{secrets.randbelow(1_000_000):06d}"
+
+
+def hash_verification_code(email: str, code: str) -> str:
+    """
+    Binds the code to the address it was issued for.
+
+    Hashing means a database copy does not hand out live codes, and including the
+    email means a code mailed to one address cannot be replayed against another.
+    """
+    return hmac.new(TOKEN_KEY, f"{email}:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def issue_verification_code(connection: sqlite3.Connection, email: str, purpose: str) -> str:
+    now = utc_now()
+    existing = connection.execute(
+        "SELECT created_at FROM email_verifications WHERE email=?", (email,)
+    ).fetchone()
+    if existing:
+        try:
+            created = datetime.fromisoformat(existing["created_at"])
+        except (TypeError, ValueError):
+            created = now - timedelta(seconds=VERIFICATION_RESEND_SECONDS)
+        waited = (now - created).total_seconds()
+        if waited < VERIFICATION_RESEND_SECONDS:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                f"A code was already sent. Try again in {int(VERIFICATION_RESEND_SECONDS - waited)} seconds.",
+            )
+
+    code = generate_verification_code()
+    expires = now + timedelta(minutes=VERIFICATION_CODE_TTL_MINUTES)
+    connection.execute(
+        """INSERT INTO email_verifications
+           (email, code_hash, purpose, expires_at, attempts, created_at)
+           VALUES (?, ?, ?, ?, 0, ?)
+           ON CONFLICT(email) DO UPDATE SET
+             code_hash=excluded.code_hash,
+             purpose=excluded.purpose,
+             expires_at=excluded.expires_at,
+             attempts=0,
+             created_at=excluded.created_at""",
+        (email, hash_verification_code(email, code), purpose, expires.isoformat(), now.isoformat()),
+    )
+    return code
+
+
+def deliver_verification_code(email: str, code: str) -> None:
+    """Sends the code, converting mail problems into a client-visible 503."""
+    try:
+        mailer.send_verification_code(email, code)
+    except mailer.MailNotConfigured:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Email delivery is not configured yet. Contact support to activate your account.",
+        )
+    except mailer.MailSendFailed:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The verification email could not be sent. Try again in a few minutes.",
+        )
+
+
+def consume_verification_code(connection: sqlite3.Connection, email: str, code: str) -> None:
+    """Validates a code and deletes it. Raises on every failure path."""
+    row = connection.execute(
+        "SELECT * FROM email_verifications WHERE email=?", (email,)
+    ).fetchone()
+    if not row:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Request a new code.")
+    if datetime.fromisoformat(row["expires_at"]) <= utc_now():
+        connection.execute("DELETE FROM email_verifications WHERE email=?", (email,))
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The code has expired. Request a new one.")
+    if int(row["attempts"]) >= VERIFICATION_MAX_ATTEMPTS:
+        connection.execute("DELETE FROM email_verifications WHERE email=?", (email,))
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Request a new code.")
+
+    supplied = hash_verification_code(email, code.strip())
+    if not hmac.compare_digest(supplied, row["code_hash"]):
+        connection.execute(
+            "UPDATE email_verifications SET attempts=attempts+1 WHERE email=?", (email,)
+        )
+        remaining = VERIFICATION_MAX_ATTEMPTS - int(row["attempts"]) - 1
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"The code is incorrect. {max(0, remaining)} attempts remain.",
+        )
+    connection.execute("DELETE FROM email_verifications WHERE email=?", (email,))
+
+
+@app.post(
+    "/v1/auth/register",
+    response_model=UserAuthResponse | VerificationPendingResponse,
+)
+def register_user(
+    request: UserRegisterRequest,
+) -> UserAuthResponse | VerificationPendingResponse:
+    """
+    Creates an account. Production defaults to email confirmation; a temporary,
+    explicit server-side switch can activate new accounts immediately while mail
+    delivery is unavailable.
+    """
     email = normalize_email(request.email)
     username = normalize_username(request.username)
     validate_account_password(request.password)
@@ -405,19 +728,95 @@ def register_user(request: UserRegisterRequest) -> UserAuthResponse:
     user_id = str(uuid.uuid4())
     with db() as connection:
         duplicate = connection.execute(
-            "SELECT id FROM users WHERE email=? OR username=?",
+            "SELECT * FROM users WHERE email=? OR username=?",
             (email, username),
         ).fetchone()
         if duplicate:
-            raise HTTPException(status.HTTP_409_CONFLICT, "Email or username is already registered.")
+            # An abandoned, still-unverified signup for this address is replaced
+            # rather than rejected, so a typo in the password does not permanently
+            # block the address. A verified account is always a conflict.
+            unverified_same_email = (
+                duplicate["email"] == email and not user_column(duplicate, "email_verified_at")
+            )
+            if not unverified_same_email:
+                raise HTTPException(status.HTTP_409_CONFLICT, "Email or username is already registered.")
+            connection.execute(
+                """UPDATE users
+                   SET username=?, password_hash=?, created_at=?, email_verified_at=?
+                   WHERE id=?""",
+                (
+                    username,
+                    hash_password(request.password),
+                    now,
+                    None if REQUIRE_EMAIL_VERIFICATION else now,
+                    duplicate["id"],
+                ),
+            )
+        else:
+            connection.execute(
+                """INSERT INTO users
+                   (id, email, username, password_hash, created_at, role, email_verified_at)
+                   VALUES (?, ?, ?, ?, ?, 'user', ?)""",
+                (
+                    user_id,
+                    email,
+                    username,
+                    hash_password(request.password),
+                    now,
+                    None if REQUIRE_EMAIL_VERIFICATION else now,
+                ),
+            )
+
+        if not REQUIRE_EMAIL_VERIFICATION:
+            connection.execute("DELETE FROM email_verifications WHERE email=?", (email,))
+            user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+            return user_auth_response(connection, user, "Account created and signed in successfully.")
+
+        code = issue_verification_code(connection, email, "register")
+
+    deliver_verification_code(email, code)
+    return VerificationPendingResponse(
+        email=email,
+        message="Enter the code sent to your email address to finish creating the account.",
+    )
+
+
+@app.post("/v1/auth/verify-email", response_model=UserAuthResponse)
+def verify_email(request: EmailVerifyRequest) -> UserAuthResponse:
+    email = normalize_email(request.email)
+    with db() as connection:
+        user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if not user:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "No account is registered with this email.")
+        consume_verification_code(connection, email, request.code)
+        now = utc_now().isoformat()
         connection.execute(
-            """INSERT INTO users
-               (id, email, username, password_hash, created_at)
-               VALUES (?, ?, ?, ?, ?)""",
-            (user_id, email, username, hash_password(request.password), now),
+            "UPDATE users SET email_verified_at=COALESCE(email_verified_at, ?), last_login_at=? WHERE id=?",
+            (now, now, user["id"]),
         )
-        user = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-        return user_auth_response(connection, user, "Account created. Plus requires 4 GRAM every 30 days.")
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        return user_auth_response(connection, user, "Your email address is confirmed and the account is active.")
+
+
+@app.post("/v1/auth/resend-code", response_model=VerificationPendingResponse)
+def resend_verification_code(request: EmailResendRequest) -> VerificationPendingResponse:
+    email = normalize_email(request.email)
+    with db() as connection:
+        user = connection.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        # The same answer is given whether or not the address exists, so this
+        # endpoint cannot be used to enumerate registered addresses.
+        if not user or user_column(user, "email_verified_at"):
+            return VerificationPendingResponse(
+                email=email,
+                message="If this address needs confirmation, a code has been sent to it.",
+            )
+        code = issue_verification_code(connection, email, "register")
+
+    deliver_verification_code(email, code)
+    return VerificationPendingResponse(
+        email=email,
+        message="If this address needs confirmation, a code has been sent to it.",
+    )
 
 
 @app.post("/v1/auth/login", response_model=UserAuthResponse)
@@ -431,6 +830,15 @@ def login_user(request: UserLoginRequest) -> UserAuthResponse:
         ).fetchone()
         if not user or not verify_password(request.password, user["password_hash"]):
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Email/username or password is incorrect.")
+        if user_column(user, "disabled_at"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended. Contact support.")
+        if not user_column(user, "email_verified_at"):
+            # 412 rather than 403 so a client can tell "confirm your address" apart
+            # from "this account is suspended" without parsing the message.
+            raise HTTPException(
+                status.HTTP_412_PRECONDITION_FAILED,
+                "Confirm your email address first. Request a new code from the sign-in page.",
+            )
         connection.execute(
             "UPDATE users SET last_login_at=? WHERE id=?",
             (utc_now().isoformat(), user["id"]),
@@ -447,6 +855,41 @@ def optional_account(authorization: str = Header(default="")) -> dict[str, Any] 
     if claims.get("kind") != "account":
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account sign-in required.")
     return claims
+
+
+def require_account(authorization: str = Header(default="")) -> dict[str, Any]:
+    claims = optional_account(authorization)
+    if not claims:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Sign in to continue.")
+    return claims
+
+
+def load_account(connection: sqlite3.Connection, claims: dict[str, Any]) -> sqlite3.Row:
+    """
+    Resolves a token to a live row, re-checking the account's current state.
+
+    A token stays valid for 30 days, so suspension has to be enforced here rather
+    than at sign-in only.
+    """
+    user = connection.execute("SELECT * FROM users WHERE id=?", (claims["sub"],)).fetchone()
+    if not user:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This account no longer exists.")
+    if user_column(user, "disabled_at"):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended.")
+    return user
+
+
+def require_admin(claims: dict[str, Any] = Depends(require_account)) -> dict[str, Any]:
+    """
+    Admin gate. The role is read from the database on every call, never from the
+    token, so removing an admin takes effect immediately instead of when their
+    token expires.
+    """
+    with db() as connection:
+        user = load_account(connection, claims)
+        if user_role(user) != "admin":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required.")
+        return {"sub": user["id"], "email": user["email"], "username": user["username"]}
 
 
 @app.get(
@@ -608,8 +1051,8 @@ class PurchaseOrderResponse(BaseModel):
 
 
 # Provider plan prices are kept on the server so a modified Android client cannot
-# submit a cheaper value. Values below were transcribed from the monthly prices
-# visible in the provider catalogue screenshots supplied on 2026-08-11. The public
+# submit a cheaper value. Values below match the provider catalogue captured on
+# 2026-08-11. The public
 # catalogue and every order apply the same 30 percent service margin. A wallet's
 # blockchain fee is charged by the wallet on top of the exact order amount.
 SERVER_PLAN_BASE_PRICES: tuple[dict[str, Any], ...] = (
@@ -692,7 +1135,7 @@ def ton_usd_price() -> float:
         "https://api.coingecko.com/api/v3/simple/price",
         params={"ids": "the-open-network", "vs_currencies": "usd"},
         timeout=10,
-        headers={"Accept": "application/json", "User-Agent": "MoonVPN-Freedom/1.0"},
+        headers={"Accept": "application/json", "User-Agent": "MoonGate/1.0"},
     )
     response.raise_for_status()
     price = float(response.json()["the-open-network"]["usd"])
@@ -765,7 +1208,7 @@ def find_ton_payment(amount_nano: int, memo: str) -> str | None:
         "https://toncenter.com/api/v2/getTransactions",
         params={"address": TON_WALLET, "limit": 100, "archival": "true"},
         timeout=15,
-        headers={"Accept": "application/json", "User-Agent": "MoonVPN-Freedom/1.0"},
+        headers={"Accept": "application/json", "User-Agent": "MoonGate/1.0"},
     )
     response.raise_for_status()
     for transaction in response.json().get("result", []):
@@ -802,7 +1245,7 @@ def verify_exact_ton_transaction(transaction_hash: str, memo: str) -> bool:
         "https://toncenter.com/api/v2/getTransactions",
         params={"address": TON_WALLET, "limit": 100, "archival": "true"},
         timeout=15,
-        headers={"Accept": "application/json", "User-Agent": "MoonVPN-Freedom/1.0"},
+        headers={"Accept": "application/json", "User-Agent": "MoonGate/1.0"},
     )
     response.raise_for_status()
     for transaction in response.json().get("result", []):
@@ -906,3 +1349,953 @@ def verify_purchase_order(order_id: str) -> PurchaseOrderResponse:
             "SELECT * FROM purchase_orders WHERE id=?", (order_id,)
         ).fetchone()
     return order_response(row)
+
+
+# ---------------------------------------------------------------------------
+# Store: payment methods, Plus orders and manual receipts
+# ---------------------------------------------------------------------------
+
+
+class PaymentMethodPublic(BaseModel):
+    id: str
+    kind: str
+    network: str
+    address: str
+    instructions: str
+    needs_receipt: bool
+
+
+class PlusOrderCreate(BaseModel):
+    method_id: str = Field(min_length=2, max_length=32)
+
+
+class PlusOrderResponse(BaseModel):
+    id: str
+    method_id: str
+    kind: str
+    status: str
+    usd_price: float
+    amount_ton: float | None = None
+    amount_nano_ton: int | None = None
+    wallet: str | None = None
+    address: str = ""
+    network: str = ""
+    instructions: str = ""
+    memo: str
+    needs_receipt: bool
+    card_last4: str | None = None
+    reference: str | None = None
+    admin_note: str | None = None
+    created_at: str
+    expires_at: str
+
+
+class ReceiptSubmission(BaseModel):
+    card_last4: str = Field(min_length=4, max_length=4)
+    reference: str = Field(default="", max_length=64)
+
+
+def method_row(connection: sqlite3.Connection, method_id: str) -> sqlite3.Row | None:
+    return connection.execute(
+        "SELECT * FROM payment_methods WHERE id=?", (method_id.strip().lower(),)
+    ).fetchone()
+
+
+def plus_order_response(row: sqlite3.Row, method: sqlite3.Row | None) -> PlusOrderResponse:
+    kind = payments.method_kind(row["method_id"] or "") or "onchain"
+    is_onchain = kind == "onchain"
+    return PlusOrderResponse(
+        id=row["id"],
+        method_id=row["method_id"] or "",
+        kind=kind,
+        status=row["status"],
+        usd_price=row["usd_cents"] / 100,
+        amount_ton=row["amount_nano_ton"] / 1_000_000_000 if is_onchain else None,
+        amount_nano_ton=row["amount_nano_ton"] if is_onchain else None,
+        wallet=TON_WALLET if row["method_id"] == "ton" else None,
+        address=(method["address"] if method else "") or "",
+        network=(method["network"] if method else "") or "",
+        instructions=(method["instructions"] if method else "") or "",
+        memo=row["memo"],
+        needs_receipt=kind == "manual",
+        card_last4=user_column(row, "card_last4"),
+        reference=user_column(row, "reference"),
+        admin_note=user_column(row, "admin_note"),
+        created_at=row["created_at"],
+        expires_at=row["expires_at"],
+    )
+
+
+@app.get("/v1/store/payment-methods", response_model=list[PaymentMethodPublic])
+def list_payment_methods(
+    claims: dict[str, Any] | None = Depends(optional_account),
+) -> list[PaymentMethodPublic]:
+    """
+    The methods this caller may actually use.
+
+    A method restricted by Plus tenure is omitted entirely rather than shown as
+    locked, so its address is never sent to an account that cannot use it.
+    """
+    with db() as connection:
+        tenure = 0
+        if claims:
+            user = load_account(connection, claims)
+            tenure = plus_tenure_days(connection, user)
+        rows = connection.execute(
+            "SELECT * FROM payment_methods ORDER BY sort_order, id"
+        ).fetchall()
+    result = []
+    for row in rows:
+        public = payments.public_method(row, plus_tenure_days=tenure)
+        if public:
+            result.append(PaymentMethodPublic(**public))
+    return result
+
+
+def grant_plus(connection: sqlite3.Connection, user_id: str, days: int = PLUS_VALIDITY_DAYS) -> datetime:
+    """Extends (or starts) a Plus licence. Returns the new expiry."""
+    now = utc_now()
+    current = connection.execute("SELECT * FROM plus_licenses WHERE id=?", (user_id,)).fetchone()
+    base = max(datetime.fromisoformat(current["expires_at"]), now) if current else now
+    expires = base + timedelta(days=days)
+    if current:
+        connection.execute(
+            "UPDATE plus_licenses SET expires_at=?, updated_at=? WHERE id=?",
+            (expires.isoformat(), now.isoformat(), user_id),
+        )
+    else:
+        connection.execute(
+            "INSERT INTO plus_licenses (id, expires_at, created_at, updated_at) VALUES (?, ?, ?, ?)",
+            (user_id, expires.isoformat(), now.isoformat(), now.isoformat()),
+        )
+    return expires
+
+
+@app.post("/v1/store/plus-orders", response_model=PlusOrderResponse)
+def create_plus_order(
+    request: PlusOrderCreate,
+    claims: dict[str, Any] = Depends(require_account),
+) -> PlusOrderResponse:
+    method_id = request.method_id.strip().lower()
+    with db() as connection:
+        user = load_account(connection, claims)
+        if not user_column(user, "email_verified_at"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Confirm your email address before ordering.")
+        method = method_row(connection, method_id)
+        if method is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown payment method.")
+        # Re-running the eligibility check server-side: the list endpoint hides an
+        # ineligible method, but an order must not rely on the client having obeyed.
+        tenure = plus_tenure_days(connection, user)
+        if payments.public_method(method, plus_tenure_days=tenure) is None:
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "This payment method is not available on your account.",
+            )
+        if method["kind"] != "onchain" and not (method["address"] or "").strip():
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "This payment method is not ready yet.")
+
+        existing = connection.execute(
+            """SELECT * FROM purchase_orders
+               WHERE user_id=? AND product='plus' AND status IN ('pending','awaiting_review')
+               ORDER BY created_at DESC LIMIT 1""",
+            (user["id"],),
+        ).fetchone()
+        if existing and datetime.fromisoformat(existing["expires_at"]) > utc_now():
+            if (existing["method_id"] or "") == method_id:
+                return plus_order_response(existing, method)
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "An open order already exists. Complete it or wait for it to expire.",
+            )
+
+        usd_cents = PLUS_PRICE_USD_CENTS
+        amount_nano = 0
+        ton_usd = "0"
+        if method["kind"] == "onchain":
+            try:
+                price = ton_usd_price()
+            except (requests.RequestException, KeyError, TypeError, ValueError):
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "The crypto rate is temporarily unavailable.",
+                )
+            ton_usd = str(price)
+            amount_nano = (
+                PLUS_PRICE_NANO_TON
+                if method_id == "ton"
+                else math.ceil((usd_cents / 100) / price * 1_000_000_000)
+            )
+
+        now = utc_now()
+        # Manual review needs a human, so a card order stays open far longer than a
+        # rate-quoted crypto order.
+        window = timedelta(days=2) if method["kind"] == "manual" else timedelta(minutes=45)
+        order_id = str(uuid.uuid4())
+        memo = f"MOON-{secrets.token_hex(5).upper()}"
+        connection.execute(
+            """INSERT INTO purchase_orders
+               (id, product, email, note, usd_cents, ton_usd, amount_nano_ton, memo,
+                status, created_at, expires_at, user_id, method_id)
+               VALUES (?, 'plus', ?, '', ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
+            (
+                order_id, user["email"], usd_cents, ton_usd, amount_nano, memo,
+                now.isoformat(), (now + window).isoformat(), user["id"], method_id,
+            ),
+        )
+        row = connection.execute("SELECT * FROM purchase_orders WHERE id=?", (order_id,)).fetchone()
+        return plus_order_response(row, method)
+
+
+@app.get("/v1/store/orders/mine", response_model=list[PlusOrderResponse])
+def my_orders(claims: dict[str, Any] = Depends(require_account)) -> list[PlusOrderResponse]:
+    with db() as connection:
+        user = load_account(connection, claims)
+        rows = connection.execute(
+            "SELECT * FROM purchase_orders WHERE user_id=? ORDER BY created_at DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+        methods = {
+            row["id"]: row
+            for row in connection.execute("SELECT * FROM payment_methods").fetchall()
+        }
+    return [plus_order_response(row, methods.get(row["method_id"] or "")) for row in rows]
+
+
+@app.post("/v1/store/orders/{order_id}/receipt", response_model=PlusOrderResponse)
+def submit_receipt(
+    order_id: str,
+    request: ReceiptSubmission,
+    claims: dict[str, Any] = Depends(require_account),
+) -> PlusOrderResponse:
+    """
+    Card-to-card confirmation: the buyer sends the last four digits of the card
+    they paid from, plus the bank's tracking reference if they have it. Only four
+    digits are accepted and stored; a full card number is never requested.
+    """
+    last4 = request.card_last4.strip()
+    if not last4.isdigit():
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Enter the last four digits of your card.",
+        )
+    reference = re.sub(r"[^A-Za-z0-9-]", "", request.reference.strip())[:64]
+
+    with db() as connection:
+        user = load_account(connection, claims)
+        row = connection.execute(
+            "SELECT * FROM purchase_orders WHERE id=? AND user_id=?", (order_id, user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found.")
+        if payments.method_kind(row["method_id"] or "") != "manual":
+            raise HTTPException(status.HTTP_409_CONFLICT, "This order is confirmed automatically.")
+        if row["status"] not in {"pending", "awaiting_review"}:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This order is already closed.")
+        connection.execute(
+            """UPDATE purchase_orders
+               SET card_last4=?, reference=?, status='awaiting_review'
+               WHERE id=?""",
+            (last4, reference, order_id),
+        )
+        row = connection.execute("SELECT * FROM purchase_orders WHERE id=?", (order_id,)).fetchone()
+        method = method_row(connection, row["method_id"] or "")
+        return plus_order_response(row, method)
+
+
+@app.post("/v1/store/plus-orders/{order_id}/verify", response_model=PlusOrderResponse)
+def verify_plus_order(
+    order_id: str,
+    claims: dict[str, Any] = Depends(require_account),
+) -> PlusOrderResponse:
+    """
+    Settles an on-chain Plus order by looking for the payment on the chain.
+
+    Only TON is checked automatically: the other on-chain methods have no watcher
+    yet, so they land in the admin review queue with the same flow as a card.
+    """
+    with db() as connection:
+        user = load_account(connection, claims)
+        row = connection.execute(
+            "SELECT * FROM purchase_orders WHERE id=? AND user_id=?", (order_id, user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found.")
+        method = method_row(connection, row["method_id"] or "")
+        if row["status"] == "paid":
+            return plus_order_response(row, method)
+        if datetime.fromisoformat(row["expires_at"]) <= utc_now():
+            connection.execute("UPDATE purchase_orders SET status='expired' WHERE id=?", (order_id,))
+            raise HTTPException(status.HTTP_410_GONE, "This order has expired. Start a new one.")
+        if (row["method_id"] or "") != "ton":
+            connection.execute(
+                "UPDATE purchase_orders SET status='awaiting_review' WHERE id=?", (order_id,)
+            )
+            row = connection.execute(
+                "SELECT * FROM purchase_orders WHERE id=?", (order_id,)
+            ).fetchone()
+            return plus_order_response(row, method)
+
+        try:
+            transaction_hash = find_ton_payment(row["amount_nano_ton"], row["memo"])
+        except (requests.RequestException, KeyError, TypeError, ValueError):
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "On-chain verification is temporarily unavailable.",
+            )
+        if transaction_hash:
+            duplicate = connection.execute(
+                "SELECT id FROM purchase_orders WHERE transaction_hash=? AND id<>?",
+                (transaction_hash, order_id),
+            ).fetchone()
+            if duplicate:
+                raise HTTPException(status.HTTP_409_CONFLICT, "This transaction was already used.")
+            connection.execute(
+                """UPDATE purchase_orders
+                   SET status='paid', transaction_hash=?, verified_at=?
+                   WHERE id=?""",
+                (transaction_hash, utc_now().isoformat(), order_id),
+            )
+            grant_plus(connection, user["id"])
+        row = connection.execute("SELECT * FROM purchase_orders WHERE id=?", (order_id,)).fetchone()
+        return plus_order_response(row, method)
+
+
+# ---------------------------------------------------------------------------
+# Releases: public download metadata and the admin upload path
+# ---------------------------------------------------------------------------
+
+
+class ReleaseResponse(BaseModel):
+    version_name: str
+    version_code: int
+    file_name: str
+    size_bytes: int
+    sha256: str
+    release_notes_fa: str
+    release_notes_en: str
+    published_at: str
+    download_url: str
+
+
+def release_response(row: sqlite3.Row) -> ReleaseResponse:
+    return ReleaseResponse(
+        version_name=row["version_name"],
+        version_code=row["version_code"],
+        file_name=row["file_name"],
+        size_bytes=row["size_bytes"],
+        sha256=row["sha256"],
+        release_notes_fa=row["release_notes_fa"],
+        release_notes_en=row["release_notes_en"],
+        published_at=row["published_at"],
+        download_url=f"/v1/releases/{row['id']}/download",
+    )
+
+
+@app.get("/v1/releases/current", response_model=ReleaseResponse)
+def current_release() -> ReleaseResponse:
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM app_releases WHERE is_current=1 ORDER BY published_at DESC LIMIT 1"
+        ).fetchone()
+    if not row:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No release has been published yet.")
+    return release_response(row)
+
+
+@app.get("/v1/releases/{release_id}/download", include_in_schema=False)
+def download_release(release_id: str) -> FileResponse:
+    """
+    Serves an uploaded APK from outside the web root.
+
+    The path comes from the database, is re-resolved, and must still be inside
+    RELEASE_DIR, so a tampered row cannot turn this into arbitrary file read.
+    """
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM app_releases WHERE id=?", (release_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Release not found.")
+    path = (RELEASE_DIR / row["stored_name"]).resolve()
+    if path.parent != RELEASE_DIR or not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The release file is missing on the server.")
+    return FileResponse(
+        path,
+        media_type="application/vnd.android.package-archive",
+        filename=row["file_name"],
+    )
+
+
+# ---------------------------------------------------------------------------
+# Admin panel
+# ---------------------------------------------------------------------------
+
+
+class AdminStats(BaseModel):
+    users_total: int
+    users_verified: int
+    users_disabled: int
+    plus_active: int
+    orders_total: int
+    orders_pending: int
+    orders_awaiting_review: int
+    orders_paid: int
+    revenue_usd: float
+    servers_total: int
+    release_version: str | None = None
+
+
+class AdminUserRow(BaseModel):
+    id: str
+    email: str
+    username: str
+    role: str
+    plan: str
+    verified: bool
+    disabled: bool
+    created_at: str
+    last_login_at: str | None = None
+    plus_expires_at: str | None = None
+    plus_tenure_days: int = 0
+    orders: int = 0
+
+
+class AdminUserUpdate(BaseModel):
+    role: str | None = Field(default=None, pattern="^(user|admin)$")
+    disabled: bool | None = None
+    verified: bool | None = None
+    grant_plus_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+class AdminOrderRow(BaseModel):
+    id: str
+    product: str
+    email: str
+    username: str | None = None
+    user_id: str | None = None
+    method_id: str
+    status: str
+    usd_price: float
+    amount_ton: float | None = None
+    memo: str
+    card_last4: str | None = None
+    reference: str | None = None
+    admin_note: str | None = None
+    created_at: str
+    expires_at: str
+    reviewed_at: str | None = None
+    reviewed_by: str | None = None
+
+
+class AdminOrderReview(BaseModel):
+    approve: bool
+    note: str = Field(default="", max_length=500)
+    plus_days: int = Field(default=PLUS_VALIDITY_DAYS, ge=1, le=3650)
+
+
+class AdminMethodRow(BaseModel):
+    id: str
+    kind: str
+    enabled: bool
+    address: str
+    network: str
+    instructions: str
+    requires_plus_days: int
+    sort_order: int
+    ready: bool
+    updated_at: str
+
+
+class AdminMethodUpdate(BaseModel):
+    enabled: bool | None = None
+    address: str | None = Field(default=None, max_length=200)
+    network: str | None = Field(default=None, max_length=80)
+    instructions: str | None = Field(default=None, max_length=1000)
+
+
+@app.get("/v1/admin/stats", response_model=AdminStats)
+def admin_stats(admin: dict[str, Any] = Depends(require_admin)) -> AdminStats:
+    now_iso = utc_now().isoformat()
+    with db() as connection:
+        def scalar(sql: str, params: tuple[Any, ...] = ()) -> int:
+            return int(connection.execute(sql, params).fetchone()[0])
+
+        release = connection.execute(
+            "SELECT version_name FROM app_releases WHERE is_current=1 LIMIT 1"
+        ).fetchone()
+        return AdminStats(
+            users_total=scalar("SELECT COUNT(*) FROM users"),
+            users_verified=scalar("SELECT COUNT(*) FROM users WHERE email_verified_at IS NOT NULL"),
+            users_disabled=scalar("SELECT COUNT(*) FROM users WHERE disabled_at IS NOT NULL"),
+            plus_active=scalar("SELECT COUNT(*) FROM plus_licenses WHERE expires_at > ?", (now_iso,)),
+            orders_total=scalar("SELECT COUNT(*) FROM purchase_orders"),
+            orders_pending=scalar("SELECT COUNT(*) FROM purchase_orders WHERE status='pending'"),
+            orders_awaiting_review=scalar(
+                "SELECT COUNT(*) FROM purchase_orders WHERE status='awaiting_review'"
+            ),
+            orders_paid=scalar("SELECT COUNT(*) FROM purchase_orders WHERE status='paid'"),
+            revenue_usd=scalar(
+                "SELECT COALESCE(SUM(usd_cents), 0) FROM purchase_orders WHERE status='paid'"
+            ) / 100,
+            servers_total=scalar("SELECT COUNT(*) FROM managed_servers"),
+            release_version=release["version_name"] if release else None,
+        )
+
+
+@app.get("/v1/admin/users", response_model=list[AdminUserRow])
+def admin_users(
+    search: str = "",
+    limit: int = 50,
+    offset: int = 0,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> list[AdminUserRow]:
+    limit = max(1, min(limit, 200))
+    offset = max(0, offset)
+    term = f"%{search.strip().lower()}%" if search.strip() else None
+    with db() as connection:
+        if term:
+            rows = connection.execute(
+                """SELECT * FROM users
+                   WHERE email LIKE ? OR username LIKE ?
+                   ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+                (term, term, limit, offset),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT * FROM users ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+
+        licences = {
+            row["id"]: row
+            for row in connection.execute("SELECT * FROM plus_licenses").fetchall()
+        }
+        order_counts = {
+            row["user_id"]: int(row["total"])
+            for row in connection.execute(
+                "SELECT user_id, COUNT(*) AS total FROM purchase_orders WHERE user_id IS NOT NULL GROUP BY user_id"
+            ).fetchall()
+        }
+
+        result = []
+        for user in rows:
+            plan, _, _ = account_plan(connection, user)
+            licence = licences.get(user["id"])
+            result.append(AdminUserRow(
+                id=user["id"],
+                email=user["email"],
+                username=user["username"],
+                role=user_role(user),
+                plan=plan,
+                verified=bool(user_column(user, "email_verified_at")),
+                disabled=bool(user_column(user, "disabled_at")),
+                created_at=user["created_at"],
+                last_login_at=user["last_login_at"],
+                plus_expires_at=licence["expires_at"] if licence else None,
+                plus_tenure_days=plus_tenure_days(connection, user),
+                orders=order_counts.get(user["id"], 0),
+            ))
+        return result
+
+
+@app.post("/v1/admin/users/{user_id}", response_model=AdminUserRow)
+def admin_update_user(
+    user_id: str,
+    request: AdminUserUpdate,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> AdminUserRow:
+    with db() as connection:
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+        # An admin cannot demote or suspend their own account: doing so through the
+        # panel could leave the deployment with no reachable administrator.
+        if user["id"] == admin["sub"] and (request.role == "user" or request.disabled):
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "You cannot remove your own administrator access.",
+            )
+        if user["email"].lower() in PERMANENT_PLUS_EMAILS and (request.role == "user" or request.disabled):
+            raise HTTPException(status.HTTP_409_CONFLICT, "The owner account cannot be demoted or suspended.")
+
+        now_iso = utc_now().isoformat()
+        if request.role is not None:
+            connection.execute("UPDATE users SET role=? WHERE id=?", (request.role, user_id))
+        if request.disabled is not None:
+            connection.execute(
+                "UPDATE users SET disabled_at=? WHERE id=?",
+                (now_iso if request.disabled else None, user_id),
+            )
+        if request.verified is not None:
+            connection.execute(
+                "UPDATE users SET email_verified_at=? WHERE id=?",
+                (now_iso if request.verified else None, user_id),
+            )
+        if request.grant_plus_days:
+            grant_plus(connection, user_id, request.grant_plus_days)
+
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        plan, _, _ = account_plan(connection, user)
+        licence = connection.execute(
+            "SELECT expires_at FROM plus_licenses WHERE id=?", (user_id,)
+        ).fetchone()
+        orders = int(connection.execute(
+            "SELECT COUNT(*) FROM purchase_orders WHERE user_id=?", (user_id,)
+        ).fetchone()[0])
+        return AdminUserRow(
+            id=user["id"],
+            email=user["email"],
+            username=user["username"],
+            role=user_role(user),
+            plan=plan,
+            verified=bool(user_column(user, "email_verified_at")),
+            disabled=bool(user_column(user, "disabled_at")),
+            created_at=user["created_at"],
+            last_login_at=user["last_login_at"],
+            plus_expires_at=licence["expires_at"] if licence else None,
+            plus_tenure_days=plus_tenure_days(connection, user),
+            orders=orders,
+        )
+
+
+@app.delete(
+    "/v1/admin/users/{user_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def admin_delete_user(
+    user_id: str,
+    admin: dict[str, Any] = Depends(require_admin),
+):
+    with db() as connection:
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+        if user["id"] == admin["sub"] or user["email"].lower() in PERMANENT_PLUS_EMAILS:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This account cannot be deleted.")
+        # Orders are kept for the record and de-linked, so revenue history survives.
+        connection.execute("UPDATE purchase_orders SET user_id=NULL WHERE user_id=?", (user_id,))
+        connection.execute("DELETE FROM plus_licenses WHERE id=?", (user_id,))
+        connection.execute("DELETE FROM email_verifications WHERE email=?", (user["email"],))
+        connection.execute("DELETE FROM users WHERE id=?", (user_id,))
+
+
+@app.get("/v1/admin/orders", response_model=list[AdminOrderRow])
+def admin_orders(
+    status_filter: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> list[AdminOrderRow]:
+    limit = max(1, min(limit, 300))
+    offset = max(0, offset)
+    allowed = {"pending", "awaiting_review", "paid", "rejected", "expired"}
+    wanted = status_filter.strip().lower()
+    with db() as connection:
+        if wanted and wanted in allowed:
+            rows = connection.execute(
+                """SELECT * FROM purchase_orders WHERE status=?
+                   ORDER BY created_at DESC LIMIT ? OFFSET ?""",
+                (wanted, limit, offset),
+            ).fetchall()
+        else:
+            rows = connection.execute(
+                "SELECT * FROM purchase_orders ORDER BY created_at DESC LIMIT ? OFFSET ?",
+                (limit, offset),
+            ).fetchall()
+        usernames = {
+            row["id"]: row["username"]
+            for row in connection.execute("SELECT id, username FROM users").fetchall()
+        }
+
+    result = []
+    for row in rows:
+        user_id = user_column(row, "user_id")
+        amount_nano = row["amount_nano_ton"] or 0
+        result.append(AdminOrderRow(
+            id=row["id"],
+            product=row["product"],
+            email=row["email"],
+            username=usernames.get(user_id or ""),
+            user_id=user_id,
+            method_id=user_column(row, "method_id") or "ton",
+            status=row["status"],
+            usd_price=row["usd_cents"] / 100,
+            amount_ton=amount_nano / 1_000_000_000 if amount_nano else None,
+            memo=row["memo"],
+            card_last4=user_column(row, "card_last4"),
+            reference=user_column(row, "reference"),
+            admin_note=user_column(row, "admin_note"),
+            created_at=row["created_at"],
+            expires_at=row["expires_at"],
+            reviewed_at=user_column(row, "reviewed_at"),
+            reviewed_by=user_column(row, "reviewed_by"),
+        ))
+    return result
+
+
+@app.post("/v1/admin/orders/{order_id}/review", response_model=AdminOrderRow)
+def admin_review_order(
+    order_id: str,
+    request: AdminOrderReview,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> AdminOrderRow:
+    """
+    Approves or rejects a manually-paid order. Approving activates Plus on the
+    buyer's account; both outcomes email the buyer.
+    """
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM purchase_orders WHERE id=?", (order_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Order not found.")
+        if row["status"] == "paid" and request.approve:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This order is already approved.")
+
+        now_iso = utc_now().isoformat()
+        user_id = user_column(row, "user_id")
+        if request.approve:
+            if not user_id:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    "This order has no linked account, so Plus cannot be activated.",
+                )
+            grant_plus(connection, user_id, request.plus_days)
+            connection.execute(
+                """UPDATE purchase_orders
+                   SET status='paid', verified_at=?, reviewed_at=?, reviewed_by=?, admin_note=?
+                   WHERE id=?""",
+                (now_iso, now_iso, admin["email"], request.note.strip(), order_id),
+            )
+        else:
+            connection.execute(
+                """UPDATE purchase_orders
+                   SET status='rejected', reviewed_at=?, reviewed_by=?, admin_note=?
+                   WHERE id=?""",
+                (now_iso, admin["email"], request.note.strip(), order_id),
+            )
+        row = connection.execute("SELECT * FROM purchase_orders WHERE id=?", (order_id,)).fetchone()
+        username = None
+        if user_id:
+            found = connection.execute("SELECT username FROM users WHERE id=?", (user_id,)).fetchone()
+            username = found["username"] if found else None
+
+    # Mail is sent after the transaction commits, and a delivery problem does not
+    # undo a completed review; the admin sees the state in the panel either way.
+    try:
+        mailer.send_order_reviewed(row["email"], request.approve, request.note)
+    except (mailer.MailNotConfigured, mailer.MailSendFailed):
+        pass
+
+    amount_nano = row["amount_nano_ton"] or 0
+    return AdminOrderRow(
+        id=row["id"],
+        product=row["product"],
+        email=row["email"],
+        username=username,
+        user_id=user_id,
+        method_id=user_column(row, "method_id") or "ton",
+        status=row["status"],
+        usd_price=row["usd_cents"] / 100,
+        amount_ton=amount_nano / 1_000_000_000 if amount_nano else None,
+        memo=row["memo"],
+        card_last4=user_column(row, "card_last4"),
+        reference=user_column(row, "reference"),
+        admin_note=user_column(row, "admin_note"),
+        created_at=row["created_at"],
+        expires_at=row["expires_at"],
+        reviewed_at=user_column(row, "reviewed_at"),
+        reviewed_by=user_column(row, "reviewed_by"),
+    )
+
+
+def admin_method_row(row: sqlite3.Row) -> AdminMethodRow:
+    kind = payments.method_kind(row["id"]) or row["kind"]
+    ready = True
+    if kind == "gateway":
+        ready = payments.GATEWAY_READY
+    elif kind == "manual":
+        ready = bool((row["address"] or "").strip())
+    return AdminMethodRow(
+        id=row["id"],
+        kind=kind,
+        enabled=bool(row["enabled"]),
+        address=row["address"] or "",
+        network=row["network"] or "",
+        instructions=row["instructions"] or "",
+        requires_plus_days=int(row["requires_plus_days"] or 0),
+        sort_order=int(row["sort_order"] or 0),
+        ready=ready,
+        updated_at=row["updated_at"],
+    )
+
+
+@app.get("/v1/admin/payment-methods", response_model=list[AdminMethodRow])
+def admin_payment_methods(
+    admin: dict[str, Any] = Depends(require_admin),
+) -> list[AdminMethodRow]:
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT * FROM payment_methods ORDER BY sort_order, id"
+        ).fetchall()
+    return [admin_method_row(row) for row in rows]
+
+
+@app.post("/v1/admin/payment-methods/{method_id}", response_model=AdminMethodRow)
+def admin_update_payment_method(
+    method_id: str,
+    request: AdminMethodUpdate,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> AdminMethodRow:
+    with db() as connection:
+        row = method_row(connection, method_id)
+        if row is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown payment method.")
+        kind = payments.method_kind(row["id"]) or row["kind"]
+        if request.enabled and kind == "gateway" and not payments.GATEWAY_READY:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "The payment gateway has no credentials yet, so enabling it would have no effect.",
+            )
+        if request.enabled and kind != "onchain":
+            address = request.address if request.address is not None else (row["address"] or "")
+            if not address.strip():
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Set the card or account number before enabling this method.",
+                )
+
+        updates: list[str] = []
+        values: list[Any] = []
+        for column, value in (
+            ("enabled", None if request.enabled is None else int(request.enabled)),
+            ("address", None if request.address is None else request.address.strip()),
+            ("network", None if request.network is None else request.network.strip()),
+            ("instructions", None if request.instructions is None else request.instructions.strip()),
+        ):
+            if value is not None:
+                updates.append(f"{column}=?")
+                values.append(value)
+        if updates:
+            updates.append("updated_at=?")
+            values.extend([utc_now().isoformat(), row["id"]])
+            connection.execute(
+                f"UPDATE payment_methods SET {', '.join(updates)} WHERE id=?", tuple(values)
+            )
+        row = method_row(connection, method_id)
+        return admin_method_row(row)
+
+
+@app.post("/v1/admin/releases", response_model=ReleaseResponse)
+def admin_upload_release(
+    version_name: str = Form(min_length=1, max_length=40),
+    version_code: int = Form(ge=1),
+    release_notes_fa: str = Form(default="", max_length=2000),
+    release_notes_en: str = Form(default="", max_length=2000),
+    file: UploadFile = File(...),
+    admin: dict[str, Any] = Depends(require_admin),
+) -> ReleaseResponse:
+    """
+    Stores an uploaded APK and makes it the current release.
+
+    The upload is constrained three ways: only an admin may call it, the extension
+    must be `.apk`, and the stream is cut off at RELEASE_MAX_BYTES while being
+    written, so a large body cannot fill the disk. The stored name is generated,
+    never taken from the client, so a crafted filename cannot escape the directory.
+    """
+    original = Path(file.filename or "app.apk").name
+    if not original.lower().endswith(".apk"):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Only an .apk file can be uploaded.")
+
+    RELEASE_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    release_id = str(uuid.uuid4())
+    stored_name = f"{release_id}.apk"
+    target = RELEASE_DIR / stored_name
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with target.open("wb") as handle:
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > RELEASE_MAX_BYTES:
+                    raise HTTPException(
+                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        f"The file exceeds the {RELEASE_MAX_BYTES // (1024 * 1024)} MB limit.",
+                    )
+                digest.update(chunk)
+                handle.write(chunk)
+    except HTTPException:
+        target.unlink(missing_ok=True)
+        raise
+    except OSError as error:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "The file could not be saved.") from error
+    finally:
+        file.file.close()
+
+    if size == 0:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The uploaded file is empty.")
+
+    # An APK is a zip; this catches a mis-picked file before it is published.
+    with target.open("rb") as handle:
+        if handle.read(2) != b"PK":
+            target.unlink(missing_ok=True)
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "This file is not a valid APK.")
+
+    now_iso = utc_now().isoformat()
+    with db() as connection:
+        connection.execute("UPDATE app_releases SET is_current=0 WHERE is_current=1")
+        connection.execute(
+            """INSERT INTO app_releases
+               (id, version_name, version_code, file_name, stored_name, size_bytes, sha256,
+                release_notes_fa, release_notes_en, published_at, is_current)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)""",
+            (
+                release_id, version_name.strip(), int(version_code), original, stored_name,
+                size, digest.hexdigest(), release_notes_fa.strip(), release_notes_en.strip(),
+                now_iso,
+            ),
+        )
+        row = connection.execute("SELECT * FROM app_releases WHERE id=?", (release_id,)).fetchone()
+    return release_response(row)
+
+
+@app.get("/v1/admin/releases", response_model=list[ReleaseResponse])
+def admin_releases(admin: dict[str, Any] = Depends(require_admin)) -> list[ReleaseResponse]:
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT * FROM app_releases ORDER BY published_at DESC LIMIT 50"
+        ).fetchall()
+    return [release_response(row) for row in rows]
+
+
+@app.delete(
+    "/v1/admin/releases/{release_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def admin_delete_release(
+    release_id: str,
+    admin: dict[str, Any] = Depends(require_admin),
+):
+    with db() as connection:
+        row = connection.execute("SELECT * FROM app_releases WHERE id=?", (release_id,)).fetchone()
+        if not row:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Release not found.")
+        connection.execute("DELETE FROM app_releases WHERE id=?", (release_id,))
+        path = (RELEASE_DIR / row["stored_name"]).resolve()
+        if path.parent == RELEASE_DIR:
+            path.unlink(missing_ok=True)
+        # Publishing falls back to the newest remaining upload rather than leaving
+        # the download page empty after a deletion.
+        newest = connection.execute(
+            "SELECT id FROM app_releases ORDER BY published_at DESC LIMIT 1"
+        ).fetchone()
+        if newest:
+            connection.execute("UPDATE app_releases SET is_current=1 WHERE id=?", (newest["id"],))

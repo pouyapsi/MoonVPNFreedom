@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#16233D">
+<title>Moon VPN Manager — UI</title>
+<link rel="stylesheet" href="css/tokens.css?v=3">
+<link rel="stylesheet" href="css/base.css?v=3">
+<link rel="stylesheet" href="css/components.css?v=3">
+<link rel="stylesheet" href="css/screens.css?v=3">
+</head>
+<body>
+  <div class="stage">
+    <aside class="stage-side" id="stageSide">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="34" height="34">
+            <defs>
+              <linearGradient id="bm" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0" stop-color="#22D3EE"/><stop offset="1" stop-color="#818CF8"/>
+              </linearGradient>
+            </defs>
+            <path fill="url(#bm)" d="M30 4a20 20 0 1 0 14 24 16 16 0 1 1-14-24z"/>
+          </svg>
+        </div>
+        <div>
+          <div class="brand-name">Moon VPN Manager</div>
+          <div class="brand-tag">در شان یک انسان آزاده، برای آزادی اینترنت</div>
+        </div>
+      </div>
+      <div class="side-note">
+        <p>این پوشه یک نسخه‌ی بازطراحی‌شده از رابط برنامه است و به کد پنل‌های قفل‌شده دست نمی‌زند.</p>
+      </div>
+      <div class="side-block">
+        <div class="side-title">میان‌بر صفحه‌ها</div>
+        <div class="side-links" id="sideLinks"></div>
+      </div>
+      <div class="side-block">
+        <div class="side-title">ابزار نمایش</div>
+        <div class="side-tools">
+          <button class="chip" data-lang="fa">فارسی</button>
+          <button class="chip" data-lang="en">English</button>
+          <button class="chip" id="btnSeed">داده نمونه</button>
+          <button class="chip chip-danger" id="btnReset">پاک‌سازی حافظه</button>
+        </div>
+      </div>
+    </aside>
+
+    <main class="stage-main">
+      <div class="phone" id="phone">
+        <div class="phone-glow" aria-hidden="true"></div>
+        <div class="phone-screen">
+          <div class="statusbar">
+            <span id="sbClock">۲۱:۴۰</span>
+            <span class="sb-dots"><i></i><i></i><i></i></span>
+          </div>
+          <header class="appbar" id="appbar"></header>
+          <div class="viewport" id="viewport" role="main" aria-live="polite"></div>
+          <div class="actionbar" id="actionbar"></div>
+          <nav class="tabbar" id="tabbar"></nav>
+          <div class="homebar" aria-hidden="true"></div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast-wrap" id="toastWrap" aria-live="assertive"></div>
+  <div class="sheet-root" id="sheetRoot" hidden></div>
+
+  <script src="js/i18n.js"></script>
+  <script src="js/store.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/screens/onboarding.js"></script>
+  <script src="js/screens/servers.js"></script>
+  <script src="js/screens/install.js"></script>
+  <script src="js/screens/relay.js"></script>
+  <script src="js/screens/optimize.js"></script>
+  <script src="js/screens/billing.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

@@ -26,10 +26,10 @@ fun PlusBenefitsScreen(
 ) {
     val benefits = listOf(
         localText(
-            "انتخاب و نصب واقعی ۴ پنل اصلی؛ پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند",
-            "Choose and install one of the 4 primary supported panels; more panels will arrive in future updates",
-            "Выбор и установка любой из семи поддерживаемых панелей",
-            "选择并安装七种受支持面板中的任意一种"
+            "انتخاب و نصب واقعی یکی از ۳ پنل مرزبان، پاسارگارد و 3x-ui؛ پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند",
+            "Choose and install Marzban, PasarGuard or 3x-ui; more panels will arrive in future updates",
+            "Выбор и установка Marzban, PasarGuard или 3x-ui; другие панели появятся в следующих обновлениях",
+            "选择并安装 Marzban、PasarGuard 或 3x-ui；其他面板将在后续更新中加入"
         ),
         localText(
             "نصب پنل تازه یا مهاجرت کنترل‌شده همراه با پشتیبان‌گیری و امکان بازگشت",
@@ -84,7 +84,7 @@ fun PlusBenefitsScreen(
     ) {
         WizardBackButton(onBack)
         Text(
-            text = "MoonVPN Freedom Plus",
+            text = "MoonGate Plus",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold
         )
@@ -136,10 +136,10 @@ fun PlusBenefitsScreen(
                 )
                 Text(
                     text = localText(
-                        "پرداخت باید توسط سرور MoonVPN تأیید شود. ارسال TXID به‌تنهایی باعث فعال‌شدن Plus نمی‌شود.",
-                        "Payment must be verified by the MoonVPN server. Submitting a TXID alone does not activate Plus.",
-                        "Платёж должен быть подтверждён сервером MoonVPN. Одной отправки TXID недостаточно.",
-                        "付款必须由 MoonVPN 服务器验证；仅提交 TXID 不会激活 Plus。"
+                        "پرداخت باید توسط سرور MoonGate تأیید شود. ارسال TXID به‌تنهایی باعث فعال‌شدن Plus نمی‌شود.",
+                        "Payment must be verified by the MoonGate server. Submitting a TXID alone does not activate Plus.",
+                        "Платёж должен быть подтверждён сервером MoonGate. Одной отправки TXID недостаточно.",
+                        "付款必须由 MoonGate 服务器验证；仅提交 TXID 不会激活 Plus。"
                     ),
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(top = 8.dp)

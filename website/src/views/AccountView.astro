@@ -1,0 +1,733 @@
+---
+/**
+ * Account page body: login, registration, and a small dashboard.
+ *
+ * The session token lives only in module scope inside `src/lib/api.ts`, so a
+ * reload logs the visitor out. Server records are read-only here and never show a
+ * stored password or panel token — the backend's `/v1/servers` response does not
+ * include them, and this page does not call the credentials endpoint at all.
+ */
+import { dictionary } from '../i18n';
+import { localizePath, type Locale } from '../i18n/locales';
+import { ACCOUNT_RULES } from '../data/site';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{t.account.heading}</h1>
+    <p>{t.account.lead}</p>
+  </div>
+</section>
+
+<section
+  class="section section--tight"
+  id="account"
+  data-locale={locale}
+  data-min-password={ACCOUNT_RULES.passwordMinLength}
+>
+  <div class="shell account">
+    <!-- Signed out: the two forms, switched by a tab pair. -->
+    <div id="account-auth">
+      <div id="account-forms">
+      <div class="tabs" role="tablist" aria-label={t.account.heading}>
+        <button
+          class="tabs__tab"
+          type="button"
+          role="tab"
+          id="tab-login"
+          aria-controls="panel-login"
+          aria-selected="true"
+        >
+          {t.account.tabLogin}
+        </button>
+        <button
+          class="tabs__tab"
+          type="button"
+          role="tab"
+          id="tab-register"
+          aria-controls="panel-register"
+          aria-selected="false"
+        >
+          {t.account.tabRegister}
+        </button>
+      </div>
+
+      <div class="card account__card" id="panel-login" role="tabpanel" aria-labelledby="tab-login">
+        <h2>{t.account.loginHeading}</h2>
+        <form id="login-form" novalidate>
+          <div class="field">
+            <label for="login-identifier">{t.account.identifierLabel}</label>
+            <input
+              id="login-identifier"
+              name="identifier"
+              type="text"
+              autocomplete="username"
+              required
+              aria-describedby="login-identifier-error"
+            />
+            <p class="field__error" id="login-identifier-error" role="alert"></p>
+          </div>
+
+          <div class="field">
+            <label for="login-password">{t.account.passwordLabel}</label>
+            <input
+              id="login-password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+              aria-describedby="login-password-error"
+            />
+            <p class="field__error" id="login-password-error" role="alert"></p>
+          </div>
+
+          <button class="btn btn--primary" type="submit" id="login-submit">
+            {t.account.submitLogin}
+          </button>
+          <p class="field__error field__error--form" id="login-error" role="alert"></p>
+        </form>
+      </div>
+
+      <div
+        class="card account__card"
+        id="panel-register"
+        role="tabpanel"
+        aria-labelledby="tab-register"
+        hidden
+      >
+        <h2>{t.account.registerHeading}</h2>
+        <form id="register-form" novalidate>
+          <div class="field">
+            <label for="register-email">{t.account.emailLabel}</label>
+            <input
+              id="register-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              required
+              aria-describedby="register-email-error"
+            />
+            <p class="field__error" id="register-email-error" role="alert"></p>
+          </div>
+
+          <div class="field">
+            <label for="register-username">{t.account.usernameLabel}</label>
+            <input
+              id="register-username"
+              name="username"
+              type="text"
+              autocomplete="username"
+              required
+              aria-describedby="register-username-hint register-username-error"
+            />
+            <p class="field__hint" id="register-username-hint">{t.account.usernameHint}</p>
+            <p class="field__error" id="register-username-error" role="alert"></p>
+          </div>
+
+          <div class="field">
+            <label for="register-password">{t.account.passwordLabel}</label>
+            <input
+              id="register-password"
+              name="password"
+              type="password"
+              autocomplete="new-password"
+              required
+              aria-describedby="register-password-hint register-password-error"
+            />
+            <p class="field__hint" id="register-password-hint">{t.account.passwordHint}</p>
+            <p class="field__error" id="register-password-error" role="alert"></p>
+          </div>
+
+          <button class="btn btn--primary" type="submit" id="register-submit">
+            {t.account.submitRegister}
+          </button>
+          <p class="field__error field__error--form" id="register-error" role="alert"></p>
+        </form>
+      </div>
+      </div>
+
+      <!--
+        Step two of registration. The backend issues no session until the address
+        is proven, so this card replaces the forms rather than sitting beside them.
+        It is also reached from the sign-in form when the backend answers 412 for
+        an account that was created but never confirmed.
+      -->
+      <div class="card account__card" id="panel-verify" hidden>
+        <h2>{t.account.verifyHeading}</h2>
+        <p>{t.account.verifyLead}</p>
+        <p class="mono-wrap" id="verify-email-echo"></p>
+
+        <form id="verify-form" novalidate>
+          <div class="field">
+            <label for="verify-code">{t.account.verifyCodeLabel}</label>
+            <input
+              id="verify-code"
+              name="code"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="6"
+              required
+              aria-describedby="verify-code-hint verify-code-error"
+            />
+            <p class="field__hint" id="verify-code-hint">{t.account.verifyCodeHint}</p>
+            <p class="field__error" id="verify-code-error" role="alert"></p>
+          </div>
+
+          <button class="btn btn--primary" type="submit" id="verify-submit">
+            {t.account.verifySubmit}
+          </button>
+          <p class="field__error field__error--form" id="verify-error" role="alert"></p>
+          <p class="field__success" id="verify-success" role="status"></p>
+        </form>
+
+        <div class="btn-row">
+          <button class="btn btn--ghost btn--small" type="button" id="verify-resend">
+            {t.account.verifyResend}
+          </button>
+          <button class="btn btn--ghost btn--small" type="button" id="verify-back">
+            {t.account.verifyChangeEmail}
+          </button>
+        </div>
+        <p class="muted">{t.account.verifyExpiryNote}</p>
+      </div>
+
+      <div class="note">
+        <h3>{t.account.sessionNoticeTitle}</h3>
+        <p>{t.account.sessionNoticeBody}</p>
+      </div>
+    </div>
+
+    <!-- Signed in. -->
+    <div id="account-dashboard" hidden>
+      <div class="card account__card">
+        <h2>{t.account.dashboardHeading}</h2>
+        <p class="account__welcome">
+          {t.account.welcome}, <strong id="dash-username"></strong>
+        </p>
+
+        <dl class="datalist">
+          <div>
+            <dt>{t.account.usernameField}</dt>
+            <dd id="dash-username-field"></dd>
+          </div>
+          <div>
+            <dt>{t.account.emailField}</dt>
+            <dd id="dash-email" class="mono-wrap"></dd>
+          </div>
+          <div>
+            <dt>{t.account.planLabel}</dt>
+            <dd id="dash-plan"></dd>
+          </div>
+          <div>
+            <dt>{t.account.expiresLabel}</dt>
+            <dd id="dash-expires"></dd>
+          </div>
+          <div>
+            <dt>{t.account.roleField}</dt>
+            <dd id="dash-role"></dd>
+          </div>
+          <div>
+            <dt>{t.account.tenureField}</dt>
+            <dd id="dash-tenure"></dd>
+          </div>
+        </dl>
+
+        <div class="btn-row">
+          <a class="btn btn--primary" href={localizePath(locale, 'buy')}>{t.account.buyLink}</a>
+          <!-- Shown only for an admin account; the panel re-authorizes every call. -->
+          <a class="btn btn--ghost" href={localizePath(locale, 'admin')} id="dash-admin-link" hidden>
+            {t.account.adminLink}
+          </a>
+          <button class="btn btn--ghost" type="button" id="logout">{t.account.logout}</button>
+        </div>
+      </div>
+
+      <div class="section__head account__servers-head">
+        <h2>{t.account.serversHeading}</h2>
+        <p>{t.account.serversLead}</p>
+      </div>
+
+      <p class="muted" id="servers-loading">{t.common.loading}</p>
+      <p class="muted" id="servers-empty" hidden>{t.account.serversEmpty}</p>
+      <p class="field__error" id="servers-error" role="alert" hidden></p>
+
+      <div class="table-wrap" id="servers-wrap" hidden>
+        <table>
+          <caption>{t.account.serversHeading}</caption>
+          <thead>
+            <tr>
+              <th scope="col">{t.account.serverName}</th>
+              <th scope="col">{t.account.serverHost}</th>
+              <th scope="col">{t.account.serverPanel}</th>
+              <th scope="col">{t.account.serverCreated}</th>
+              <th scope="col">{t.account.serverUpdated}</th>
+            </tr>
+          </thead>
+          <tbody id="servers-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!--
+  The client module needs translated prose, and it is bundled (so `define:vars`
+  is unavailable). The strings it needs travel in a JSON island instead of being
+  duplicated in JavaScript.
+-->
+<script type="application/json" id="account-strings" set:html={JSON.stringify({
+  validation: t.account.validation,
+  errors: t.account.errors,
+  submitting: t.account.submitting,
+  submitLogin: t.account.submitLogin,
+  submitRegister: t.account.submitRegister,
+  verifySubmit: t.account.verifySubmit,
+  verifyResend: t.account.verifyResend,
+  verifyResendWait: t.account.verifyResendWait,
+  verifyResendSent: t.account.verifyResendSent,
+  verifyMailNotConfigured: t.account.verifyMailNotConfigured,
+  unverifiedNotice: t.account.unverifiedNotice,
+  unverifiedNeedsEmail: t.account.unverifiedNeedsEmail,
+  roleAdmin: t.account.roleAdmin,
+  roleUser: t.account.roleUser,
+  tenureDays: t.account.tenureDays,
+  planFree: t.account.planFree,
+  planPlus: t.account.planPlus,
+  planPermanent: t.account.planPermanent,
+  noExpiry: t.account.noExpiry,
+  unnamedServer: t.account.unnamedServer,
+  serversError: t.account.serversError,
+  notAvailable: t.common.notAvailable,
+})} />
+
+<script>
+  import {
+    login,
+    register,
+    verifyEmail,
+    resendCode,
+    listServers,
+    setToken,
+    ApiError,
+    type AuthResponse,
+  } from '../lib/api';
+  import {
+    validateEmail,
+    validateUsername,
+    validateIdentifier,
+    validatePassword,
+    validateCode,
+    normalizeDigits,
+    type ValidationKey,
+  } from '../lib/validation';
+
+  interface Strings {
+    validation: Record<ValidationKey, string>;
+    errors: Record<string, string>;
+    submitting: string;
+    submitLogin: string;
+    submitRegister: string;
+    verifySubmit: string;
+    verifyResend: string;
+    verifyResendWait: string;
+    verifyResendSent: string;
+    verifyMailNotConfigured: string;
+    unverifiedNotice: string;
+    unverifiedNeedsEmail: string;
+    roleAdmin: string;
+    roleUser: string;
+    tenureDays: string;
+    planFree: string;
+    planPlus: string;
+    planPermanent: string;
+    noExpiry: string;
+    unnamedServer: string;
+    serversError: string;
+    notAvailable: string;
+  }
+
+  const root = document.getElementById('account');
+  const stringsNode = document.getElementById('account-strings');
+
+  if (root && stringsNode?.textContent) {
+    const strings = JSON.parse(stringsNode.textContent) as Strings;
+    const locale = root.dataset.locale === 'en' ? 'en-US' : 'fa-IR';
+
+    const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T | null;
+
+    const authPane = el('account-auth');
+    const dashboard = el('account-dashboard');
+    const formsPane = el('account-forms');
+    const verifyPane = el('panel-verify');
+
+    /** Address the pending code was sent to; drives verify and resend. */
+    let pendingEmail = '';
+    let resendAllowedAt = 0;
+
+    const formatDate = (value: string | number | null): string => {
+      if (value === null || value === '') return strings.notAvailable;
+      const parsed = new Date(typeof value === 'number' ? value : value);
+      if (Number.isNaN(parsed.getTime())) return strings.notAvailable;
+      return parsed.toLocaleDateString(locale, {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+    };
+
+    const showError = (id: string, key: ValidationKey | null) => {
+      const node = el(id);
+      if (!node) return;
+      node.textContent = key ? strings.validation[key] : '';
+    };
+
+    /** Maps an ApiError kind onto its translated message. */
+    const apiMessage = (error: unknown): string => {
+      const kind = error instanceof ApiError ? error.kind : 'unexpected';
+      return strings.errors[kind] ?? strings.errors.unexpected;
+    };
+
+    // ---------- Tabs ----------
+
+    const tabs: { tab: string; panel: string }[] = [
+      { tab: 'tab-login', panel: 'panel-login' },
+      { tab: 'tab-register', panel: 'panel-register' },
+    ];
+
+    const selectTab = (activeTab: string) => {
+      for (const entry of tabs) {
+        const isActive = entry.tab === activeTab;
+        el(entry.tab)?.setAttribute('aria-selected', isActive ? 'true' : 'false');
+        const panel = el(entry.panel);
+        if (panel) panel.hidden = !isActive;
+      }
+    };
+
+    for (const entry of tabs) {
+      el(entry.tab)?.addEventListener('click', () => selectTab(entry.tab));
+    }
+
+    // ---------- Email confirmation ----------
+
+    /**
+     * Swaps the two sign-in forms for the code card. The backend issues no
+     * session until the address is proven, so this is a step, not an extra tab.
+     */
+    function showVerifyStep(active: boolean, email = '', notice = '') {
+      if (formsPane) formsPane.hidden = active;
+      if (verifyPane) verifyPane.hidden = !active;
+
+      if (!active) {
+        pendingEmail = '';
+        return;
+      }
+
+      pendingEmail = email;
+      const echo = el('verify-email-echo');
+      if (echo) echo.textContent = email;
+      const errorNode = el('verify-error');
+      if (errorNode) errorNode.textContent = notice;
+      const successNode = el('verify-success');
+      if (successNode) successNode.textContent = '';
+      showError('verify-code-error', null);
+
+      const input = el<HTMLInputElement>('verify-code');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      verifyPane?.scrollIntoView({ block: 'nearest' });
+    }
+
+    el('verify-back')?.addEventListener('click', () => {
+      showVerifyStep(false);
+      selectTab('tab-register');
+    });
+
+    el('verify-resend')?.addEventListener('click', async () => {
+      const button = el<HTMLButtonElement>('verify-resend');
+      const successNode = el('verify-success');
+      const errorNode = el('verify-error');
+      if (errorNode) errorNode.textContent = '';
+      if (pendingEmail === '') return;
+
+      // The backend also enforces a 60-second floor; this only avoids a request
+      // that is certain to be refused.
+      if (Date.now() < resendAllowedAt) {
+        if (successNode) successNode.textContent = strings.verifyResendWait;
+        return;
+      }
+
+      if (button) {
+        button.disabled = true;
+        button.textContent = strings.submitting;
+      }
+      try {
+        await resendCode(pendingEmail);
+        resendAllowedAt = Date.now() + 60_000;
+        if (successNode) successNode.textContent = strings.verifyResendSent;
+      } catch (error) {
+        if (errorNode) {
+          errorNode.textContent =
+            error instanceof ApiError && error.kind === 'unavailable'
+              ? strings.verifyMailNotConfigured
+              : apiMessage(error);
+        }
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = strings.verifyResend;
+        }
+      }
+    });
+
+    // ---------- Session ----------
+
+    const renderDashboard = (auth: AuthResponse) => {
+      setToken(auth.token);
+
+      const plan = auth.plan === 'plus' ? strings.planPlus : strings.planFree;
+      const expires = auth.permanent
+        ? strings.planPermanent
+        : auth.expires_at === null
+          ? strings.noExpiry
+          : formatDate(auth.expires_at);
+
+      const set = (id: string, text: string) => {
+        const node = el(id);
+        if (node) node.textContent = text;
+      };
+
+      set('dash-username', auth.username);
+      set('dash-username-field', auth.username);
+      set('dash-email', auth.email);
+      set('dash-plan', plan);
+      set('dash-expires', expires);
+      set('dash-role', auth.role === 'admin' ? strings.roleAdmin : strings.roleUser);
+      set('dash-tenure', `${auth.plus_tenure_days} ${strings.tenureDays}`);
+
+      const adminLink = el('dash-admin-link');
+      if (adminLink) adminLink.hidden = auth.role !== 'admin';
+
+      if (authPane) authPane.hidden = true;
+      if (dashboard) dashboard.hidden = false;
+      void loadServers();
+    };
+
+    const signOut = () => {
+      setToken(null);
+      if (dashboard) dashboard.hidden = true;
+      if (authPane) authPane.hidden = false;
+      const body = el('servers-body');
+      if (body) body.replaceChildren();
+      showVerifyStep(false);
+      selectTab('tab-login');
+    };
+
+    el('logout')?.addEventListener('click', signOut);
+
+    // ---------- Server records ----------
+
+    async function loadServers() {
+      const loading = el('servers-loading');
+      const empty = el('servers-empty');
+      const errorNode = el('servers-error');
+      const wrap = el('servers-wrap');
+      const body = el<HTMLTableSectionElement>('servers-body');
+
+      if (loading) loading.hidden = false;
+      if (empty) empty.hidden = true;
+      if (errorNode) errorNode.hidden = true;
+      if (wrap) wrap.hidden = true;
+
+      try {
+        const records = await listServers();
+        if (!body) return;
+        body.replaceChildren();
+
+        if (records.length === 0) {
+          if (empty) empty.hidden = false;
+          return;
+        }
+
+        for (const record of records) {
+          const row = document.createElement('tr');
+          const cells = [
+            record.display_name || strings.unnamedServer,
+            record.host,
+            record.panel_type,
+            formatDate(record.created_at),
+            formatDate(record.updated_at),
+          ];
+          cells.forEach((text, index) => {
+            // textContent throughout: server-supplied values are never parsed as HTML.
+            const cell = document.createElement(index === 0 ? 'th' : 'td');
+            if (index === 0) cell.setAttribute('scope', 'row');
+            if (index === 1) cell.className = 'mono-wrap';
+            cell.textContent = text;
+            row.append(cell);
+          });
+          body.append(row);
+        }
+
+        if (wrap) wrap.hidden = false;
+      } catch (error) {
+        if (error instanceof ApiError && error.kind === 'sessionExpired') {
+          signOut();
+          const formError = el('login-error');
+          if (formError) formError.textContent = strings.errors.sessionExpired;
+          return;
+        }
+        if (errorNode) {
+          errorNode.textContent = `${strings.serversError} ${apiMessage(error)}`;
+          errorNode.hidden = false;
+        }
+      } finally {
+        if (loading) loading.hidden = true;
+      }
+    }
+
+    // ---------- Forms ----------
+
+    /** Runs a submit with a busy button and a single translated error line. */
+    const submitForm = async (
+      button: HTMLButtonElement | null,
+      errorId: string,
+      idleLabel: string,
+      action: () => Promise<AuthResponse>,
+    ) => {
+      const errorNode = el(errorId);
+      if (errorNode) errorNode.textContent = '';
+      if (button) {
+        button.disabled = true;
+        button.textContent = strings.submitting;
+      }
+
+      try {
+        renderDashboard(await action());
+      } catch (error) {
+        if (errorNode) errorNode.textContent = apiMessage(error);
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = idleLabel;
+        }
+      }
+    };
+
+    el<HTMLFormElement>('login-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const identifier = el<HTMLInputElement>('login-identifier')?.value ?? '';
+      const password = el<HTMLInputElement>('login-password')?.value ?? '';
+
+      const identifierError = validateIdentifier(identifier);
+      const passwordError = validatePassword(password);
+      showError('login-identifier-error', identifierError);
+      showError('login-password-error', passwordError);
+      if (identifierError || passwordError) return;
+
+      void (async () => {
+        const button = el<HTMLButtonElement>('login-submit');
+        const errorNode = el('login-error');
+        if (errorNode) errorNode.textContent = '';
+        if (button) {
+          button.disabled = true;
+          button.textContent = strings.submitting;
+        }
+        try {
+          renderDashboard(await login(identifier.trim(), password));
+        } catch (error) {
+          // An account that was created but never confirmed lands here. Move
+          // straight to the code step instead of leaving a dead-end error, but
+          // only when the visitor signed in with an address — a username gives
+          // nothing to send a code to, and asking the backend to resolve one
+          // would turn this form into an account-enumeration oracle.
+          if (error instanceof ApiError && error.kind === 'emailUnverified') {
+            const typed = identifier.trim().toLowerCase();
+            if (validateEmail(typed) === null) {
+              void resendCode(typed).catch(() => undefined);
+              resendAllowedAt = Date.now() + 60_000;
+              showVerifyStep(true, typed, strings.unverifiedNotice);
+              return;
+            }
+            if (errorNode) errorNode.textContent = strings.unverifiedNeedsEmail;
+            return;
+          }
+          if (errorNode) errorNode.textContent = apiMessage(error);
+        } finally {
+          if (button) {
+            button.disabled = false;
+            button.textContent = strings.submitLogin;
+          }
+        }
+      })();
+    });
+
+    el<HTMLFormElement>('register-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const email = el<HTMLInputElement>('register-email')?.value ?? '';
+      const username = el<HTMLInputElement>('register-username')?.value ?? '';
+      const password = el<HTMLInputElement>('register-password')?.value ?? '';
+
+      const emailError = validateEmail(email);
+      const usernameError = validateUsername(username);
+      const passwordError = validatePassword(password);
+      showError('register-email-error', emailError);
+      showError('register-username-error', usernameError);
+      showError('register-password-error', passwordError);
+      if (emailError || usernameError || passwordError) return;
+
+      void (async () => {
+        const button = el<HTMLButtonElement>('register-submit');
+        const errorNode = el('register-error');
+        if (errorNode) errorNode.textContent = '';
+        if (button) {
+          button.disabled = true;
+          button.textContent = strings.submitting;
+        }
+        try {
+          // Registration returns no session: the account exists but is inert
+          // until the code proves the address.
+          const pending = await register(email.trim(), username.trim().toLowerCase(), password);
+          resendAllowedAt = Date.now() + 60_000;
+          showVerifyStep(true, pending.email);
+        } catch (error) {
+          if (errorNode) {
+            errorNode.textContent =
+              error instanceof ApiError && error.kind === 'unavailable'
+                ? strings.verifyMailNotConfigured
+                : apiMessage(error);
+          }
+        } finally {
+          if (button) {
+            button.disabled = false;
+            button.textContent = strings.submitRegister;
+          }
+        }
+      })();
+    });
+
+    el<HTMLFormElement>('verify-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const raw = el<HTMLInputElement>('verify-code')?.value ?? '';
+      const codeError = validateCode(raw);
+      showError('verify-code-error', codeError);
+      if (codeError || pendingEmail === '') return;
+
+      void submitForm(
+        el<HTMLButtonElement>('verify-submit'),
+        'verify-error',
+        strings.verifySubmit,
+        () => verifyEmail(pendingEmail, normalizeDigits(raw).trim()),
+      );
+    });
+  }
+</script>

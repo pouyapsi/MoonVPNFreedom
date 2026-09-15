@@ -5,6 +5,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.moonvpn.freedom.data.model.ServerInfo
+import com.moonvpn.freedom.data.ssh.SshHostKeyPolicy
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -84,7 +85,14 @@ object ServerRepository {
     }
 
     fun removeServer(id: String) {
+        val removed = savedServers.firstOrNull { it.id == id }
         savedServers = savedServers.filterNot { it.id == id }
+        if (removed != null && savedServers.none {
+                it.ip.equals(removed.ip, ignoreCase = true) && it.sshPort == removed.sshPort
+            }
+        ) {
+            SshHostKeyPolicy.forget(removed.ip, removed.sshPort)
+        }
         persistServerList()
         if (server?.id == id) {
             server = null
@@ -138,19 +146,66 @@ object ServerRepository {
         relayIp: String,
         relayUsername: String,
         relayPassword: String,
-        relayPort: Int
-    ) {
+        relayPort: Int,
+        ready: Boolean = false
+    ): ServerInfo {
         val current = checkNotNull(server) {
             "Main server must be saved before relay configuration."
         }
+        check(!current.isRelayServer) {
+            "Select a main server before configuring Relay."
+        }
 
-        saveServer(current.copy(
+        val mainCandidate = current.copy(
             hasRelay = true,
-            relayIp = relayIp,
-            relayUsername = relayUsername,
+            relayIp = relayIp.trim(),
+            relayUsername = relayUsername.trim(),
             relayPassword = relayPassword,
-            relayPort = relayPort
-        ))
+            relayPort = relayPort,
+            relayReady = ready
+        )
+        val mainUpdate = upsertSavedServer(savedServers, mainCandidate)
+        val savedMain = mainUpdate.saved
+        val existingRelay = mainUpdate.servers.firstOrNull {
+            it.isRelayServer && it.parentServerId == savedMain.id
+        } ?: mainUpdate.servers.firstOrNull {
+            it.ip.equals(relayIp.trim(), ignoreCase = true)
+        }
+        val mainLabel = savedMain.name.ifBlank {
+            savedMain.domain.ifBlank { savedMain.ip }
+        }
+        val relayCandidate = (existingRelay ?: ServerInfo()).copy(
+            name = existingRelay?.name?.takeIf(String::isNotBlank)
+                ?: "Relay - $mainLabel",
+            ip = relayIp.trim(),
+            domain = "",
+            directDomain = "",
+            sshUsername = relayUsername.trim(),
+            sshPassword = relayPassword,
+            sshPort = relayPort,
+            sslEmail = savedMain.sslEmail,
+            panelUsername = "",
+            panelPassword = "",
+            marzbanTelegramChatId = "",
+            marzbanTelegramBotToken = "",
+            hasRelay = false,
+            relayIp = "",
+            relayUsername = "",
+            relayPassword = "",
+            relayPort = 22,
+            relayReady = ready,
+            isRelayServer = true,
+            parentServerId = savedMain.id,
+            panelName = "",
+            panelUrl = "",
+            installedInbounds = emptyList()
+        )
+        val relayUpdate = upsertSavedServer(mainUpdate.servers, relayCandidate)
+        savedServers = relayUpdate.servers
+        server = savedMain
+        persist(savedMain)
+        persistServerList()
+        return relayUpdate.saved
     }
 
     fun disableRelay() {
@@ -159,7 +214,8 @@ object ServerRepository {
             relayIp = "",
             relayUsername = "",
             relayPassword = "",
-            relayPort = 22
+            relayPort = 22,
+            relayReady = false
         )?.let(::saveServer)
     }
 
@@ -173,7 +229,8 @@ object ServerRepository {
             relayIp = "",
             relayUsername = "",
             relayPassword = "",
-            relayPort = 22
+            relayPort = 22,
+            relayReady = false
         )
         server = cleaned
         persist(cleaned)
@@ -288,28 +345,36 @@ object ServerRepository {
 
     private fun ServerInfo.toJson() = JSONObject()
         .put("id", id).put("name", name).put("ip", ip).put("domain", domain)
+        .put("directDomain", directDomain)
         .put("sshUsername", sshUsername).put("sshPassword", sshPassword).put("sshPort", sshPort)
         .put("sslEmail", sslEmail).put("panelUsername", panelUsername)
         .put("panelPassword", panelPassword)
         .put("marzbanTelegramChatId", marzbanTelegramChatId)
         .put("marzbanTelegramBotToken", marzbanTelegramBotToken)
+        .put("ownerTelegramId", ownerTelegramId)
         .put("hasRelay", hasRelay)
         .put("relayIp", relayIp).put("relayUsername", relayUsername)
         .put("relayPassword", relayPassword).put("relayPort", relayPort)
+        .put("relayReady", relayReady).put("isRelayServer", isRelayServer)
+        .put("parentServerId", parentServerId)
         .put("panelName", panelName).put("panelUrl", panelUrl)
         .put("installedInbounds", JSONArray(installedInbounds))
 
     private fun JSONObject.toServerInfo() = ServerInfo(
         id = optString("id"), name = optString("name"),
         ip = optString("ip"), domain = optString("domain"),
+        directDomain = optString("directDomain"),
         sshUsername = optString("sshUsername"), sshPassword = optString("sshPassword"),
         sshPort = optInt("sshPort", 22), sslEmail = optString("sslEmail"),
         panelUsername = optString("panelUsername"), panelPassword = optString("panelPassword"),
         marzbanTelegramChatId = optString("marzbanTelegramChatId"),
         marzbanTelegramBotToken = optString("marzbanTelegramBotToken"),
+        ownerTelegramId = optString("ownerTelegramId"),
         hasRelay = optBoolean("hasRelay"), relayIp = optString("relayIp"),
         relayUsername = optString("relayUsername"), relayPassword = optString("relayPassword"),
-        relayPort = optInt("relayPort", 22), panelName = optString("panelName"),
+        relayPort = optInt("relayPort", 22), relayReady = optBoolean("relayReady"),
+        isRelayServer = optBoolean("isRelayServer"), parentServerId = optString("parentServerId"),
+        panelName = optString("panelName"),
         panelUrl = optString("panelUrl"), installedInbounds = buildList {
             val values = optJSONArray("installedInbounds") ?: JSONArray()
             for (index in 0 until values.length()) add(values.optString(index))

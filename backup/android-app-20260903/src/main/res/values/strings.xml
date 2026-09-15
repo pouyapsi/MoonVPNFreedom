@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <string name="app_name">MoonGate</string>
+    <string name="app_slogan">Smart Server &amp; Panel Management</string>
+    <string name="freedom_for_everyone">Your secure gateway to every server</string>
+    <string name="choose_language">Choose language</string>
+    <string name="choose_plan">Choose plan</string>
+    <string name="free">Free</string>
+    <string name="plus">Plus</string>
+
+    <!-- Plan -->
+    <string name="plan_free_title">Free</string>
+    <string name="plan_free_desc">One tested and optimized VPN connection.</string>
+    <string name="plan_free_limit">Seven days, without an IP limit</string>
+    <string name="btn_start_free">Start Free</string>
+
+    <string name="plan_plus_title">Plus</string>
+    <string name="plan_plus_desc">Full server management and advanced features.</string>
+    <string name="btn_upgrade_plus">Plus — 4 GRAM (Toncoin) every 30 days</string>
+
+    <!-- Server Setup -->
+    <string name="server_setup_title">Server Setup</string>
+    <string name="server_ip_label">Server IP Address</string>
+    <string name="ssh_user_label">SSH Username</string>
+    <string name="ssh_port_label">SSH Port</string>
+    <string name="ssh_password_label">SSH Password</string>
+    <string name="domain_label">Domain</string>
+    <string name="email_label">Email</string>
+    <string name="btn_connect_and_install">Connect &amp; Install</string>
+
+</resources>

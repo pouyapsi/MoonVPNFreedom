@@ -45,7 +45,10 @@ class OptimizationTuningCoordinator(
                 snapshotService.capture(server)
 
             val before =
-                benchmarkService.measure(server)
+                benchmarkService.measure(
+                    server = server,
+                    rounds = BENCHMARK_ROUNDS
+                )
 
             OptimizationBenchmarkStore.saveBefore(
                 before
@@ -129,7 +132,10 @@ class OptimizationTuningCoordinator(
             )
 
             val after =
-                benchmarkService.measure(server)
+                benchmarkService.measure(
+                    server = server,
+                    rounds = BENCHMARK_ROUNDS
+                )
 
             OptimizationBenchmarkStore.saveAfter(
                 after
@@ -230,5 +236,9 @@ class OptimizationTuningCoordinator(
         )
 
         return result
+    }
+
+    private companion object {
+        const val BENCHMARK_ROUNDS = 5
     }
 }

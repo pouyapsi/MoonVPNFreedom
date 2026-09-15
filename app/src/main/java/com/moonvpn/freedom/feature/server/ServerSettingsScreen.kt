@@ -55,10 +55,14 @@ fun ServerSettingsScreen(navController: NavController) {
     val panel = remember(server.panelName) {
         runCatching { PanelType.valueOf(server.panelName) }.getOrNull()
     }
-    val supported = remember(panel) {
-        panel?.let { PanelCapabilityMatrix.forPanel(it).protocols }
-            .orEmpty()
-            .filterNot { it == TunnelProtocol.WIREGUARD }
+    val supported = remember(panel, server.installedInbounds) {
+        val recorded = server.installedInbounds.mapNotNull { record ->
+            runCatching {
+                TunnelProtocol.valueOf(record.substringBefore(':'))
+            }.getOrNull()
+        }
+        (panel?.let { PanelCapabilityMatrix.forPanel(it).protocols }.orEmpty() + recorded)
+            .toList()
     }
 
     fun goBack() {
@@ -120,10 +124,10 @@ fun ServerSettingsScreen(navController: NavController) {
                 style = MaterialTheme.typography.titleMedium
             )
             Text(localText(
-                "موارد جدیدی که انتخاب می‌کنید روی پنل فعال می‌شوند. برای ایمنی، این صفحه Inboundهای فعال قبلی را خودکار حذف نمی‌کند.",
-                "New selections are enabled on the panel. For safety, this screen does not automatically delete existing active inbounds.",
-                "Новые выбранные входящие включаются на панели. Активные входящие автоматически не удаляются.",
-                "新选择会在面板中启用。为安全起见，此页面不会自动删除现有活动入站。"
+                "موارد انتخاب‌شده روی پنل اعمال می‌شوند؛ حذف فقط برای Inboundهای مدیریت‌شده توسط MoonGate انجام می‌شود و بعد از Verify ذخیره خواهد شد.",
+                "The selected items are applied on the panel; removal only affects MoonGate-managed inbounds and is saved after verification.",
+                "Выбранные входящие применяются на панели; удаляются только входящие MoonGate после проверки.",
+                "所选入站会应用到面板；仅删除 MoonGate 管理的入站，并在验证后保存。"
             ))
             supported.forEach { protocol ->
                 val existing = inboundRecords.firstOrNull {
@@ -132,7 +136,7 @@ fun ServerSettingsScreen(navController: NavController) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
                         checked = existing != null,
-                        enabled = !applying && existing == null,
+                        enabled = !applying,
                         onCheckedChange = { checked ->
                             runCatching {
                                 when {
@@ -190,29 +194,32 @@ fun ServerSettingsScreen(navController: NavController) {
                     "正在服务器上应用并验证更改…"
                 )
                 scope.launch {
-                    val requested = inboundRecords.mapNotNull { record ->
-                        runCatching {
-                            TunnelProtocol.valueOf(record.substringBefore(':'))
-                        }.getOrNull()
-                    }.toSet()
-                    val result = applyService.apply(server, domain, requested)
-                    if (result.success) {
-                        runCatching {
-                            ServerRepository.updateSavedServer(
-                                server.id, name, domain, result.installedInbounds
-                            )
-                        }.onSuccess {
-                            message = localText(
-                                "تغییرات روی سرور اعمال، بررسی و در فهرست ذخیره شد.",
-                                "Changes were applied on the server, verified and saved.",
-                                "Изменения применены, проверены и сохранены.",
-                                "更改已在服务器上应用、验证并保存。"
-                            )
-                        }.onFailure { message = it.message }
-                    } else {
-                        message = result.message
+                    try {
+                        val result = applyService.apply(server, domain, inboundRecords)
+                        if (result.success) {
+                            inboundRecords = result.installedInbounds.toSet()
+                            runCatching {
+                                ServerRepository.updateSavedServer(
+                                    server.id, name, domain, result.installedInbounds
+                                )
+                            }.onSuccess {
+                                message = localText(
+                                    "تغییرات روی سرور اعمال، بررسی و در فهرست ذخیره شد.",
+                                    "Changes were applied on the server, verified and saved.",
+                                    "Изменения применены, проверены и сохранены.",
+                                    "更改已在服务器上应用、验证并保存。"
+                                )
+                            }.onFailure { message = it.message }
+                        } else {
+                            message = result.message
+                        }
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        message = error.message ?: "Applying inbound settings failed. Please retry."
+                    } finally {
+                        applying = false
                     }
-                    applying = false
                 }
             },
             enabled = !applying,

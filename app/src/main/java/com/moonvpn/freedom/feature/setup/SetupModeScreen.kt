@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -30,40 +29,16 @@ fun SetupModeScreen(navController: NavController) {
     ) {
         WizardBackButton(navController::popBackStack)
         Text(
-            text = if (plus) "نوع راه‌اندازی" else "راه‌اندازی رایگان",
+            text = "نوع راه‌اندازی",
             style = MaterialTheme.typography.headlineSmall
         )
 
-        if (!plus) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 20.dp)
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    Text("تنظیمات ثابت پلن رایگان")
-                    Text(
-                        text = "مرزبان، یک Inbound، یک Host، سه IP و حداکثر هفت روز اعتبار.",
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                    Button(
-                        onClick = {
-                            SetupFlowRepository.startFreeInstall()
-                            navController.navigate(Routes.SetupReview)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 16.dp)
-                    ) {
-                        Text("تأیید و ادامه")
-                    }
-                }
-            }
-            return@Column
-        }
-
         Text(
-            text = "می‌خواهید پنل تازه نصب شود یا پنل فعلی را مهاجرت دهید؟",
+            text = if (plus) {
+                "پنل تازه نصب کنید یا پنل فعلی را مهاجرت دهید."
+            } else {
+                "نصب رایگان مرزبان در دسترس است؛ مهاجرت به Plus نیاز دارد."
+            },
             modifier = Modifier.padding(top = 8.dp, bottom = 24.dp)
         )
         Button(
@@ -77,14 +52,18 @@ fun SetupModeScreen(navController: NavController) {
         }
         OutlinedButton(
             onClick = {
-                SetupFlowRepository.startMigration()
-                navController.navigate(Routes.MigrationSelection)
+                if (plus) {
+                    SetupFlowRepository.startMigration()
+                    navController.navigate(Routes.MigrationSelection)
+                } else {
+                    navController.navigate(Routes.PlusBenefits)
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(top = 12.dp)
         ) {
-            Text("مهاجرت پنل موجود")
+            Text(if (plus) "مهاجرت پنل موجود" else "🔒 مهاجرت پنل موجود (Plus)")
         }
     }
 }

@@ -3,6 +3,7 @@ package com.moonvpn.freedom.feature.delivery
 import android.widget.Toast
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,21 +21,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.delivery.DeliveryRepository
+import com.moonvpn.freedom.installer.PanelType
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.ui.components.WizardBackButton
 
 @Composable
 fun DeliveryReportScreen(
     onBack: () -> Unit,
+    onUpgrade: () -> Unit,
     onFinished: () -> Unit
 ) {
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val uriHandler = LocalUriHandler.current
     val report = DeliveryRepository.current()
     val relayRequested = ServerRepository.getServer()?.hasRelay == true
@@ -71,11 +78,23 @@ fun DeliveryReportScreen(
             return@Column
         }
 
+        if (isPlus) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(18.dp),
                 verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
+                val usesSecretCode = report.panel == PanelType.HIDDIFY
+                val loginLabel = if (usesSecretCode) {
+                    localText(
+                        "Secret Code (UUID)",
+                        "Secret Code (UUID)",
+                        "Secret Code (UUID)",
+                        "Secret Code (UUID)"
+                    )
+                } else {
+                    localText("نام کاربری", "Username", "Username", "Username")
+                }
                 Text("Panel: ${report.panel}")
                 Text(
                     text = "URL: ${report.panelUrl}",
@@ -84,8 +103,32 @@ fun DeliveryReportScreen(
                         uriHandler.openUri(report.panelUrl)
                     }
                 )
-                Text("Username: ${report.panelUsername}")
-                Text("Password: ${if (revealPassword) report.panelPassword else "••••••••••••"}")
+                SelectionContainer {
+                    Text("$loginLabel: ${report.panelUsername}")
+                }
+                if (usesSecretCode && report.panelUsername.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(report.panelUsername))
+                            Toast.makeText(
+                                context,
+                                localText(
+                                    "UUID کپی شد",
+                                    "UUID copied",
+                                    "UUID copied",
+                                    "UUID copied"
+                                ),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText("کپی UUID", "Copy UUID", "Copy UUID", "Copy UUID"))
+                    }
+                }
+                SelectionContainer {
+                    Text("Password: ${if (revealPassword) report.panelPassword else "••••••••••••"}")
+                }
                 Text("Path: ${report.selectedPath}")
                 report.inbounds.forEach { Text("${it.protocol.title}: ${it.port}") }
                 report.healthChecks.forEach {
@@ -106,7 +149,57 @@ fun DeliveryReportScreen(
                 }
             )
         }
-        if (relayRequested) {
+        } else {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        localText("اشتراک رایگان ۷روزه", "Free 7-day subscription", "Бесплатная подписка на 7 дней", "免费 7 天订阅"),
+                        style = MaterialTheme.typography.titleLarge
+                    )
+                    SelectionContainer {
+                        Text(
+                            text = report.subscriptionUrl,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.clickable(enabled = report.subscriptionUrl.isNotBlank()) {
+                                uriHandler.openUri(report.subscriptionUrl)
+                            }
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            clipboard.setText(AnnotatedString(report.subscriptionUrl))
+                            Toast.makeText(
+                                context,
+                                localText("لینک ساب کپی شد", "Subscription copied", "Ссылка скопирована", "订阅链接已复制"),
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        enabled = report.subscriptionUrl.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText("کپی لینک ساب", "Copy subscription", "Копировать ссылку", "复制订阅链接"))
+                    }
+                }
+            }
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(localText("اطلاعات مدیر قفل است", "Administrator access is locked", "Доступ администратора закрыт", "管理员访问已锁定"))
+                    Text("URL: 🔒 Plus")
+                    Text(localText("نام کاربری: 🔒 Plus", "Username: 🔒 Plus", "Username: 🔒 Plus", "Username: 🔒 Plus"))
+                    Text("Password: 🔒 Plus")
+                    Button(onClick = onUpgrade, modifier = Modifier.fillMaxWidth()) {
+                        Text(localText("خرید Plus و مشاهده اطلاعات مدیر", "Get Plus to view administrator access", "Купить Plus", "购买 Plus"))
+                    }
+                }
+            }
+        }
+        if (isPlus && relayRequested) {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Text(
                     text = localText(
@@ -149,10 +242,10 @@ fun DeliveryReportScreen(
         ) {
             Text(
                 localText(
-                    if (isPlus) "ذخیره و رفتن به فهرست سرورها" else "ذخیره در فهرست سرورها",
-                    if (isPlus) "Save and open server list" else "Save to server list",
-                    if (isPlus) "Сохранить и открыть список" else "Сохранить в списке серверов",
-                    if (isPlus) "保存并打开服务器列表" else "保存到服务器列表"
+                    if (isPlus) "ذخیره و پایان" else "پایان",
+                    if (isPlus) "Save and finish" else "Finish",
+                    if (isPlus) "Сохранить и завершить" else "Готово",
+                    if (isPlus) "保存并完成" else "完成"
                 )
             )
         }

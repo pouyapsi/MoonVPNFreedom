@@ -1,0 +1,42 @@
+---
+/**
+ * Shared body for the two legal pages (privacy, terms).
+ *
+ * Both dictionaries expose the same shape — heading, lead, updatedOn and a
+ * `sections` array of `{ title, body }` — so one view serves both.
+ */
+import { dictionary } from '../i18n';
+import type { Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+  page: 'privacy' | 'terms';
+}
+
+const { locale, page } = Astro.props;
+const t = dictionary(locale);
+const content = t[page];
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{content.heading}</h1>
+    <p>{content.lead}</p>
+    <p class="updated">
+      {content.updatedLabel}: <time>{content.updatedOn}</time>
+    </p>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell prose">
+    {
+      content.sections.map((section) => (
+        <article class="doc-section">
+          <h2>{section.title}</h2>
+          <p>{section.body}</p>
+        </article>
+      ))
+    }
+  </div>
+</section>

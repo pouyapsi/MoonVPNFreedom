@@ -1,1 +1,1 @@
-"""MoonVPN Freedom backend."""
+"""MoonGate backend."""

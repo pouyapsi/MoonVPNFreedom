@@ -1,0 +1,52 @@
+:root{
+  /* Brand surfaces — derived from the app's slate/space palette
+     (brightened for legibility — higher contrast against text) */
+  --bg-0:#0E1626;
+  --bg-1:#16233D;
+  --bg-2:#1E2F4C;
+  --surface:#22355A;
+  --surface-2:#2A3F68;
+  --surface-3:#334a78;
+  --line:rgba(160,176,200,.26);
+  --line-strong:rgba(160,176,200,.42);
+
+  /* Text — brighter for readability */
+  --tx-1:#F6F9FD;
+  --tx-2:#D9E2F0;
+  --tx-3:#AEBCD4;
+  --tx-inv:#08101F;
+
+  /* Accents (kept aligned with Color.kt) */
+  --cyan:#22D3EE;
+  --cyan-deep:#06B6D4;
+  --indigo:#818CF8;
+  --gold:#F59E0B;
+  --green:#10B981;
+  --red:#EF4444;
+  --amber-soft:rgba(245,158,11,.14);
+  --cyan-soft:rgba(34,211,238,.13);
+  --green-soft:rgba(16,185,129,.14);
+  --red-soft:rgba(239,68,68,.14);
+
+  /* Shape + motion */
+  --r-sm:10px;
+  --r-md:14px;
+  --r-lg:20px;
+  --r-xl:26px;
+  --r-pill:999px;
+  --sp-1:4px; --sp-2:8px; --sp-3:12px; --sp-4:16px; --sp-5:20px; --sp-6:26px; --sp-7:34px;
+  --ease:cubic-bezier(.22,.61,.36,1);
+  --dur:.24s;
+
+  --shadow-1:0 1px 2px rgba(2,6,16,.4);
+  --shadow-2:0 10px 26px rgba(2,6,16,.45);
+  --shadow-3:0 22px 60px rgba(2,6,16,.6);
+
+  --grad-cyan:linear-gradient(135deg,#22D3EE 0%,#818CF8 100%);
+  --grad-gold:linear-gradient(135deg,#FBBF24 0%,#F59E0B 55%,#D97706 100%);
+  --grad-glass:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+
+  --font-fa:"Vazirmatn","IRANSansX","Segoe UI",Tahoma,sans-serif;
+  --font-en:"Inter","Segoe UI",Roboto,sans-serif;
+  --font-mono:"JetBrains Mono","Cascadia Mono",Consolas,monospace;
+}

@@ -45,7 +45,7 @@ fun ServerTerminalScreen(navController: NavController) {
     val server = ServerRepository.getServer()
     if (server == null) {
         Column(Modifier.fillMaxSize().padding(24.dp)) {
-            WizardBackButton { navController.navigate(Routes.SavedServers) }
+            WizardBackButton(onBack = { navController.navigate(Routes.SavedServers) })
             Text("Select a saved server first.")
         }
         return
@@ -59,7 +59,7 @@ fun ServerTerminalScreen(navController: NavController) {
     var running by remember(server.id) { mutableStateOf(false) }
     var output by remember(server.id) {
         mutableStateOf(
-            "MoonVPN terminal connected to ${server.ip}\n" +
+            "MoonGate terminal connected to ${server.ip}\n" +
                 "Write or paste commands above, then send them to the server."
         )
     }
@@ -72,7 +72,7 @@ fun ServerTerminalScreen(navController: NavController) {
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        WizardBackButton { navController.popBackStack() }
+        WizardBackButton(onBack = { navController.popBackStack() })
         Text("Server terminal", style = MaterialTheme.typography.headlineSmall)
         Text("${server.name.ifBlank { server.domain.ifBlank { server.ip } }}  •  ${server.sshUsername}@${server.ip}:${server.sshPort}")
 

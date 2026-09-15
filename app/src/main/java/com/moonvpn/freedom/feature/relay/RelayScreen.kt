@@ -55,7 +55,8 @@ fun RelayScreen(navController: NavController) {
         mutableStateOf(
             // Saved Relay credentials do not prove that the tunnel and port
             // forwarding were installed. Re-run the idempotent configure step.
-            if (main?.hasRelay == true) RelayWizardStep.CONFIGURE
+            if (main?.relayReady == true) RelayWizardStep.COMPLETE
+            else if (main?.hasRelay == true) RelayWizardStep.CONFIGURE
             else RelayWizardStep.MAIN_DNS
         )
     }
@@ -82,20 +83,32 @@ fun RelayScreen(navController: NavController) {
             return@Column
         }
         Text("Main: ${main.name.ifBlank { main.ip }} (${main.ip})")
-        Text("Domain: ${main.domain}")
+        Text("Relay / panel domain: ${main.domain}")
+        if (main.directDomain.isNotBlank()) {
+            Text("Direct connection domain: ${main.directDomain}")
+            Text(
+                localText(
+                    "مسیر مستقیم از ${main.directDomain} استفاده می‌کند، اما TLS/SNI آن ${main.domain} باقی می‌ماند.",
+                    "The direct route uses ${main.directDomain}, while its TLS/SNI remains ${main.domain}.",
+                    "Прямой маршрут использует ${main.directDomain}, а TLS/SNI остаётся ${main.domain}.",
+                    "直连使用 ${main.directDomain}，TLS/SNI 仍为 ${main.domain}。"
+                ),
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
         if (step == RelayWizardStep.MAIN_DNS) {
             Text(localText(
-                "مرحله ۱: دامنه باید فعلاً به سرور اصلی اشاره کند. برنامه ابتدا DNS و HTTPS فعلی را بررسی می‌کند؛ هنوز DNS را تغییر ندهید.",
-                "Step 1: the domain must still point to the main server. The app verifies DNS and HTTPS first; do not change DNS yet.",
-                "Шаг 1: домен пока должен указывать на основной сервер. Сначала приложение проверит DNS и HTTPS; пока не меняйте DNS.",
-                "步骤 1：域名目前必须仍指向主服务器。应用会先检查 DNS 和 HTTPS；暂时不要更改 DNS。"
+                "مرحله ۱: دامنه پنل باید فعلاً به سرور اصلی اشاره کند. دامنه مستقیم اختیاری نیز باید همیشه روی IP سرور اصلی بماند. هنوز DNS دامنه پنل را تغییر ندهید.",
+                "Step 1: the panel domain must still point to the main server. The optional direct domain must always remain on the main-server IP. Do not change the panel-domain DNS yet.",
+                "Шаг 1: домен панели пока должен указывать на основной сервер. Необязательный прямой домен всегда должен оставаться на IP основного сервера.",
+                "步骤 1：面板域名目前必须指向主服务器；可选直连域名必须始终保留在主服务器 IP。"
             ))
         } else if (step == RelayWizardStep.CONFIGURE) {
             Text(localText(
-                "اکنون برنامه تونل رمزگذاری‌شده و انتقال پورت‌ها را می‌سازد. پس از موفقیت، رکورد A دامنه را به IP ریلی ($relayIp) برگردانید؛ اگر اکنون به ریلی اشاره می‌کند، آن را تغییر ندهید و در مرحله بعد تأیید کنید.",
-                "The app will now create the encrypted tunnel and port forwarding. After it succeeds, point the domain A record to Relay ($relayIp). If it already points there, leave it unchanged and confirm on the next step.",
-                "Приложение создаст зашифрованный туннель и перенаправление портов. После успеха направьте A-запись домена на Relay ($relayIp). Если она уже указывает туда, ничего не меняйте и подтвердите на следующем шаге.",
-                "应用现在将创建加密隧道和端口转发。成功后，请将域名 A 记录指向中继 ($relayIp)。如果已指向中继，请保持不变并在下一步确认。"
+                "اکنون برنامه تونل رمزگذاری‌شده و انتقال پورت‌ها را می‌سازد. پس از موفقیت فقط رکورد A دامنه ${main.domain} را به ریلی ($relayIp) ببرید و دامنه مستقیم را تغییر ندهید.",
+                "The app will create the encrypted tunnel and forwarding. After success, move only ${main.domain} to Relay ($relayIp) and do not change the direct domain.",
+                "Приложение создаст туннель и перенаправление. После успеха направьте только ${main.domain} на Relay ($relayIp), не меняя прямой домен.",
+                "应用将创建加密隧道和转发。成功后仅将 ${main.domain} 指向中继 ($relayIp)，不要更改直连域名。"
             ))
         }
 
@@ -127,7 +140,7 @@ fun RelayScreen(navController: NavController) {
                     scope.launch {
                         try {
                             val checked = service.verifyDomainBeforeSetup(
-                                main.toConnectionInfo(), main.domain
+                                main.toConnectionInfo(), main.domain, main.panelUrl
                             )
                             status = checked.message
                             if (checked.success) step = RelayWizardStep.CONFIGURE
@@ -152,24 +165,22 @@ fun RelayScreen(navController: NavController) {
                                 relayIp, relayUsername, relayPassword, relayPort
                             )
                             val configured = service.configure(
-                                main.toConnectionInfo(), relay, main.domain, main.installedInbounds
+                                main.toConnectionInfo(), relay, main.domain,
+                                main.installedInbounds, main.panelUrl
                             )
                             if (configured.success) {
+                                ServerRepository.updateRelay(
+                                    relayIp, relayUsername, relayPassword,
+                                    relayPort.toIntOrNull() ?: 22,
+                                    ready = false
+                                )
+                                step = RelayWizardStep.CHANGE_DNS
                                 status = localText(
                                     "مسیر رمزگذاری‌شدهٔ ریلی و انتقال پورت‌ها با موفقیت ساخته و آزمایش شد.",
                                     "The encrypted Relay path and port forwarding were created and verified.",
                                     "Зашифрованный маршрут Relay и перенаправление портов созданы и проверены.",
                                     "加密中继路径和端口转发已创建并验证。"
                                 )
-                                ServerRepository.updateRelay(
-                                    relayIp, relayUsername, relayPassword,
-                                    relayPort.toIntOrNull() ?: 22
-                                )
-                                ServerRepository.saveCurrentToList(
-                                    main.panelName, main.panelUrl,
-                                    main.installedInbounds, main.name
-                                )
-                                step = RelayWizardStep.CHANGE_DNS
                             } else {
                                 status = configured.message
                             }
@@ -186,10 +197,10 @@ fun RelayScreen(navController: NavController) {
             RelayWizardStep.CHANGE_DNS -> {
                 Text(
                     localText(
-                        "تونل آماده است. اکنون رکورد A دامنه ${main.domain} را از ${main.ip} به $relayIp تغییر دهید. اگر ریلی IPv6 ندارد، رکورد AAAA قبلی را حذف کنید. سپس منتظر انتشار DNS بمانید و دکمهٔ زیر را بزنید.",
-                        "The tunnel is ready. Change the A record for ${main.domain} from ${main.ip} to $relayIp. If Relay has no IPv6, remove the old AAAA record. Wait for DNS propagation, then press the button below.",
-                        "Туннель готов. Измените A-запись ${main.domain} с ${main.ip} на $relayIp. Если у Relay нет IPv6, удалите старую AAAA-запись. Дождитесь обновления DNS и нажмите кнопку ниже.",
-                        "隧道已就绪。请将 ${main.domain} 的 A 记录从 ${main.ip} 改为 $relayIp。若中继没有 IPv6，请删除旧的 AAAA 记录。等待 DNS 生效后点击下方按钮。"
+                        "تونل آماده است. فقط رکورد A دامنه ${main.domain} را از ${main.ip} به $relayIp تغییر دهید. ${main.directDomain.takeIf(String::isNotBlank)?.let { "دامنه مستقیم $it باید روی ${main.ip} بماند. " }.orEmpty()}اگر ریلی IPv6 ندارد، رکورد AAAA قبلی دامنه ریلی را حذف کنید؛ سپس منتظر انتشار DNS بمانید.",
+                        "The tunnel is ready. Change only ${main.domain} from ${main.ip} to $relayIp. ${main.directDomain.takeIf(String::isNotBlank)?.let { "Keep direct domain $it on ${main.ip}. " }.orEmpty()}If Relay has no IPv6, remove the old AAAA record for the Relay domain, then wait for DNS propagation.",
+                        "Туннель готов. Перенаправьте только ${main.domain} с ${main.ip} на $relayIp. ${main.directDomain.takeIf(String::isNotBlank)?.let { "Прямой домен $it должен остаться на ${main.ip}. " }.orEmpty()}Затем дождитесь обновления DNS.",
+                        "隧道已就绪。仅将 ${main.domain} 从 ${main.ip} 改为 $relayIp。${main.directDomain.takeIf(String::isNotBlank)?.let { "直连域名 $it 必须保留在 ${main.ip}。" }.orEmpty()}然后等待 DNS 生效。"
                     ),
                     color = MaterialTheme.colorScheme.primary
                 )
@@ -204,9 +215,14 @@ fun RelayScreen(navController: NavController) {
                                     relayIp, relayUsername, relayPassword, relayPort
                                 )
                                 val checked = service.verifyDomainAfterSwitch(
-                                    main.toConnectionInfo(), relay, main.domain
+                                    main.toConnectionInfo(), relay, main.domain, main.panelUrl
                                 )
                                 if (checked.success) {
+                                    ServerRepository.updateRelay(
+                                        relayIp, relayUsername, relayPassword,
+                                        relayPort.toIntOrNull() ?: 22,
+                                        ready = true
+                                    )
                                     status = checked.message
                                     step = RelayWizardStep.COMPLETE
                                 } else {
@@ -218,7 +234,7 @@ fun RelayScreen(navController: NavController) {
                                     )
                                     val repaired = service.configure(
                                         main.toConnectionInfo(), relay, main.domain,
-                                        main.installedInbounds
+                                        main.installedInbounds, main.panelUrl
                                     )
                                     if (!repaired.success) {
                                         status = localText(
@@ -229,10 +245,18 @@ fun RelayScreen(navController: NavController) {
                                         )
                                     } else {
                                         val retried = service.verifyDomainAfterSwitch(
-                                            main.toConnectionInfo(), relay, main.domain
+                                            main.toConnectionInfo(), relay, main.domain,
+                                            main.panelUrl
                                         )
                                         status = retried.message
-                                        if (retried.success) step = RelayWizardStep.COMPLETE
+                                        if (retried.success) {
+                                            ServerRepository.updateRelay(
+                                                relayIp, relayUsername, relayPassword,
+                                                relayPort.toIntOrNull() ?: 22,
+                                                ready = true
+                                            )
+                                            step = RelayWizardStep.COMPLETE
+                                        }
                                     }
                                 }
                             } catch (error: Throwable) {
@@ -257,6 +281,17 @@ fun RelayScreen(navController: NavController) {
                     color = MaterialTheme.colorScheme.primary,
                     style = MaterialTheme.typography.titleMedium
                 )
+                if (main.directDomain.isNotBlank()) {
+                    Text(
+                        localText(
+                            "دو مسیر ذخیره شده‌اند: Relay = ${main.domain}، مستقیم = ${main.directDomain}، TLS/SNI هر دو = ${main.domain}",
+                            "Two routes are saved: Relay = ${main.domain}, direct = ${main.directDomain}, TLS/SNI for both = ${main.domain}",
+                            "Сохранены два маршрута: Relay = ${main.domain}, прямой = ${main.directDomain}, TLS/SNI обоих = ${main.domain}",
+                            "已保存两条路径：中继 = ${main.domain}，直连 = ${main.directDomain}，两者 TLS/SNI = ${main.domain}"
+                        ),
+                        color = MaterialTheme.colorScheme.secondary
+                    )
+                }
                 Button(
                     onClick = {
                         val target = main.panelUrl.ifBlank { "https://${main.domain}" }

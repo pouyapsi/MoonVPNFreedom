@@ -9,6 +9,7 @@ import org.json.JSONObject
 enum class InstallationResumePhase {
     BACKUP,
     INSTALL,
+    MIGRATE,
     VERIFY
 }
 
@@ -30,6 +31,21 @@ object InstallationCheckpointRepository {
     }
 
     fun current(): InstallationCheckpoint? = checkpoint
+
+    /**
+     * A resumable installation belongs to one panel only.  Keeping this check in
+     * the checkpoint repository prevents a failed Marzban run, for example,
+     * from changing the 3x-ui install screen into a misleading "continue" flow.
+     */
+    fun currentFor(panel: PanelType?): InstallationCheckpoint? =
+        checkpoint?.takeIf { panel != null && it.panel == panel }
+
+    fun discardIfOwnedByDifferentPanel(panel: PanelType?): Boolean {
+        val saved = checkpoint ?: return false
+        if (panel == null || saved.panel == panel) return false
+        clear()
+        return true
+    }
 
     fun save(value: InstallationCheckpoint) {
         checkpoint = value

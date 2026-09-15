@@ -38,75 +38,83 @@ class TcpTuningWorkflow(
         val snapshot =
             snapshotService.capture(server)
 
-        val apply =
-            applier.apply(
-                server = server,
-                action = action
-            )
+        try {
+            val apply =
+                applier.apply(
+                    server = server,
+                    action = action
+                )
 
-        if (!apply.success) {
-            return TcpTuningWorkflowResult(
-                applied = false,
-                verified = false,
-                rolledBack = false,
-                snapshot = snapshot,
-                applyResult = apply,
-                verification = null,
-                message = apply.message
-            )
-        }
+            if (!apply.success) {
+                val rollback = rollbackService.rollback(server, snapshot)
+                return TcpTuningWorkflowResult(
+                    applied = false,
+                    verified = false,
+                    rolledBack = rollback.success,
+                    snapshot = snapshot,
+                    applyResult = apply,
+                    verification = null,
+                    message = apply.message + "\n" + rollback.message
+                )
+            }
 
-        val expectsBbr =
-            action.type ==
-                OptimizationActionType.ENABLE_BBR ||
-            action.type ==
-                OptimizationActionType.ENABLE_BBR_AND_FQ
+            val expectsBbr =
+                action.type ==
+                    OptimizationActionType.ENABLE_BBR ||
+                action.type ==
+                    OptimizationActionType.ENABLE_BBR_AND_FQ
 
-        val expectsFq =
-            action.type ==
-                OptimizationActionType.SET_FQ_QDISC ||
-            action.type ==
-                OptimizationActionType.ENABLE_BBR_AND_FQ
+            val expectsFq =
+                action.type ==
+                    OptimizationActionType.SET_FQ_QDISC ||
+                action.type ==
+                    OptimizationActionType.ENABLE_BBR_AND_FQ
 
-        val verification =
-            verifier.verify(
-                server = server,
-                expectedBbr = expectsBbr,
-                expectedFq = expectsFq
-            )
+            val verification =
+                verifier.verify(
+                    server = server,
+                    expectedBbr = expectsBbr,
+                    expectedFq = expectsFq
+                )
 
-        if (verification.verified) {
+            if (verification.verified) {
+                return TcpTuningWorkflowResult(
+                    applied = true,
+                    verified = true,
+                    rolledBack = false,
+                    snapshot = snapshot,
+                    applyResult = apply,
+                    verification = verification,
+                    message =
+                        "TCP optimization applied and verified."
+                )
+            }
+
+            val rollback =
+                rollbackService.rollback(
+                    server = server,
+                    snapshot = snapshot
+                )
+
             return TcpTuningWorkflowResult(
                 applied = true,
-                verified = true,
-                rolledBack = false,
+                verified = false,
+                rolledBack = rollback.success,
                 snapshot = snapshot,
                 applyResult = apply,
                 verification = verification,
                 message =
-                    "TCP optimization applied and verified."
+                    if (rollback.success) {
+                        "Verification failed. Previous settings restored."
+                    } else {
+                        "Verification failed and automatic rollback failed."
+                    }
             )
+        } catch (error: Exception) {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                rollbackService.rollback(server, snapshot)
+            }
+            throw error
         }
-
-        val rollback =
-            rollbackService.rollback(
-                server = server,
-                snapshot = snapshot
-            )
-
-        return TcpTuningWorkflowResult(
-            applied = true,
-            verified = false,
-            rolledBack = rollback.success,
-            snapshot = snapshot,
-            applyResult = apply,
-            verification = verification,
-            message =
-                if (rollback.success) {
-                    "Verification failed. Previous settings restored."
-                } else {
-                    "Verification failed and automatic rollback failed."
-                }
-        )
     }
 }

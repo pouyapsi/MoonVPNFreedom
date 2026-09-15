@@ -41,6 +41,18 @@ class OptimizationComparisonEngine {
                 after.averagePacketLossPercent
             )
 
+        val downloadChange =
+            percentageChange(
+                before.averageDownloadKbps,
+                after.averageDownloadKbps
+            )
+
+        val uploadChange =
+            percentageChange(
+                before.averageUploadKbps,
+                after.averageUploadKbps
+            )
+
         val scoreChange =
             after.score - before.score
 
@@ -50,6 +62,8 @@ class OptimizationComparisonEngine {
             latencyChangePercent = latencyChange,
             jitterChangePercent = jitterChange,
             packetLossChangePercent = lossChange,
+            downloadChangePercent = downloadChange,
+            uploadChangePercent = uploadChange,
             scoreChange = scoreChange,
             improved = scoreChange > 0.0
         )

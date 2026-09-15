@@ -55,7 +55,8 @@ class PanelCapabilitiesTest {
                 InboundChoice(TunnelProtocol.VLESS_XHTTP, 24002)
             )
         )
-        assertEquals("reality", settings[0].security)
+        assertEquals("www.cloudflare.com", settings[0].sni)
+        assertEquals("inbound_default", settings[0].security)
         assertEquals("vpn.example.com", settings[1].host)
         assertEquals("tls", settings[1].security)
     }

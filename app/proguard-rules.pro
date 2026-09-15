@@ -12,3 +12,5 @@
     public static int d(...);
     public static int i(...);
 }
+-keep class libXray.** { *; }
+-keep class go.** { *; }

@@ -65,12 +65,12 @@ fun SwapManagementScreen(navController: NavController) {
     if (confirmRemoval && server != null) {
         AlertDialog(
             onDismissRequest = { confirmRemoval = false },
-            title = { Text(localText("حذف Swap برنامه", "Remove MoonVPN Swap", "Удалить Swap MoonVPN", "删除 MoonVPN 交换空间")) },
+            title = { Text(localText("حذف Swap برنامه", "Remove MoonGate Swap", "Удалить Swap MoonGate", "删除 MoonGate 交换空间")) },
             text = { Text(localText(
                 "فقط فایل Swap ساخته‌شده توسط برنامه حذف می‌شود و Swap سرویس‌دهنده دست‌نخورده می‌ماند.",
-                "Only the Swap file managed by MoonVPN is removed. Provider Swap remains unchanged.",
-                "Удаляется только Swap MoonVPN; Swap провайдера не изменяется.",
-                "仅删除 MoonVPN 管理的交换文件，服务商交换空间不会更改。"
+                "Only the Swap file managed by MoonGate is removed. Provider Swap remains unchanged.",
+                "Удаляется только Swap MoonGate; Swap провайдера не изменяется.",
+                "仅删除 MoonGate 管理的交换文件，服务商交换空间不会更改。"
             )) },
             confirmButton = { Button(onClick = { confirmRemoval = false; runOperation { service.removeManaged(server) } }) { Text("Remove") } },
             dismissButton = { OutlinedButton(onClick = { confirmRemoval = false }) { Text("Cancel") } }
@@ -95,7 +95,8 @@ fun SwapManagementScreen(navController: NavController) {
         status?.let {
             Text("Total Swap: ${formatBytes(it.totalBytes)}")
             Text("Free Swap: ${formatBytes(it.freeBytes)}")
-            Text("MoonVPN Swap: ${if (it.managedActive) formatBytes(it.managedBytes) else "Not active"}")
+            Text("MoonGate Swap: ${if (it.managedActive) formatBytes(it.managedBytes) else "Not active"}")
+            Text("Swappiness: ${it.swappiness}${if (it.swappiness == 10) " (optimized)" else ""}")
         }
         OutlinedTextField(
             value = sizeGb,
@@ -120,10 +121,17 @@ fun SwapManagementScreen(navController: NavController) {
             enabled = !working && server != null,
             modifier = Modifier.fillMaxWidth()
         ) { Text("Refresh status") }
+        if ((status?.totalBytes ?: 0L) > 0L && status?.swappiness != 10) {
+            OutlinedButton(
+                onClick = { if (server != null) runOperation { service.optimizeSwappiness(server) } },
+                enabled = !working && server != null,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Apply optimized swappiness (10)") }
+        }
         if (status?.managedActive == true) {
             OutlinedButton(onClick = { confirmRemoval = true }, enabled = !working,
                 modifier = Modifier.fillMaxWidth()) {
-                Text("Remove MoonVPN Swap", color = MaterialTheme.colorScheme.error)
+                Text("Remove MoonGate Swap", color = MaterialTheme.colorScheme.error)
             }
         }
         message?.let { Text(it, color = if (it.contains("fail", true) || it.contains("must", true)) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary) }

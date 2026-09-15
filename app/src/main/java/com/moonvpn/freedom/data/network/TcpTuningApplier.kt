@@ -23,38 +23,13 @@ class TcpTuningApplier(
             when (action.type) {
 
                 OptimizationActionType.ENABLE_BBR ->
-                    """
-                    set -e
-                    modprobe tcp_bbr
-                    install -d -m 0755 /etc/sysctl.d
-                    printf '%s\n' 'net.ipv4.tcp_congestion_control = bbr' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
-                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
-                    """.trimIndent()
+                    tuningCommand(enableBbr = true, enableFq = false)
 
                 OptimizationActionType.SET_FQ_QDISC ->
-                    """
-                    set -e
-                    modprobe sch_fq
-                    install -d -m 0755 /etc/sysctl.d
-                    printf '%s\n' 'net.core.default_qdisc = fq' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
-                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
-                    """.trimIndent()
+                    tuningCommand(enableBbr = false, enableFq = true)
 
                 OptimizationActionType.ENABLE_BBR_AND_FQ ->
-                    """
-                    set -e
-                    modprobe tcp_bbr
-                    modprobe sch_fq
-                    install -d -m 0755 /etc/sysctl.d
-                    printf '%s\n' 'net.core.default_qdisc = fq' 'net.ipv4.tcp_congestion_control = bbr' > /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    install -m 0644 /etc/sysctl.d/99-moonvpn-optimization.conf.tmp /etc/sysctl.d/99-moonvpn-optimization.conf
-                    rm -f /etc/sysctl.d/99-moonvpn-optimization.conf.tmp
-                    sysctl -p /etc/sysctl.d/99-moonvpn-optimization.conf
-                    """.trimIndent()
+                    tuningCommand(enableBbr = true, enableFq = true)
 
                 OptimizationActionType.NO_CHANGE ->
                     "true"
@@ -81,5 +56,47 @@ class TcpTuningApplier(
             previousQdisc =
                 current.currentQdisc
         )
+    }
+
+    private fun tuningCommand(
+        enableBbr: Boolean,
+        enableFq: Boolean
+    ): String {
+        val bbrValue = if (enableBbr) "1" else "0"
+        val fqValue = if (enableFq) "1" else "0"
+        return """
+            set -e
+            [ "$bbrValue" = 0 ] || modprobe tcp_bbr
+            [ "$fqValue" = 0 ] || modprobe sch_fq
+            install -d -m 0755 /etc/sysctl.d
+            conf=/etc/sysctl.d/99-moonvpn-optimization.conf
+            tmp="${'$'}conf.tmp"
+            [ -f "${'$'}conf" ] || : > "${'$'}conf"
+            cp "${'$'}conf" "${'$'}tmp"
+            python3 - "${'$'}tmp" "$bbrValue" "$fqValue" <<'PY'
+            import sys
+            path, enable_bbr, enable_fq = sys.argv[1:4]
+            text = open(path, encoding="utf-8").read().splitlines()
+            drop = set()
+            if enable_bbr == "1":
+                drop.add("net.ipv4.tcp_congestion_control")
+            if enable_fq == "1":
+                drop.add("net.core.default_qdisc")
+            kept = []
+            for line in text:
+                key = line.split("=", 1)[0].strip()
+                if key and key in drop:
+                    continue
+                kept.append(line)
+            if enable_fq == "1":
+                kept.append("net.core.default_qdisc = fq")
+            if enable_bbr == "1":
+                kept.append("net.ipv4.tcp_congestion_control = bbr")
+            open(path, "w", encoding="utf-8").write("\n".join(kept).strip() + "\n")
+            PY
+            install -m 0644 "${'$'}tmp" "${'$'}conf"
+            rm -f "${'$'}tmp"
+            sysctl -p "${'$'}conf"
+        """.trimIndent() + if (enableFq) "\n" + ActiveQdiscCommands.command("apply") else ""
     }
 }

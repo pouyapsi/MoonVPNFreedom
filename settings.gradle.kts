@@ -29,5 +29,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Moon VPN Freedom"
+rootProject.name = "MoonGate"
 include(":app")

@@ -15,13 +15,7 @@ data class MigrationRoute(
 object MigrationCatalog {
     val routes = listOf(
         MigrationRoute(PanelType.MARZBAN, PanelType.PASARGUARD, MigrationInput.BACKUP_FILE,
-            "Official database migration documented by PasarGuard.", true),
-        MigrationRoute(PanelType.MARZBAN, PanelType.REMNAWAVE, MigrationInput.LIVE_API,
-            "Official remnawave-migrate tool.", true),
-        MigrationRoute(PanelType.MARZNESHIN, PanelType.REMNAWAVE, MigrationInput.LIVE_API,
-            "Official remnawave-migrate tool.", true),
-        MigrationRoute(PanelType.HIDDIFY, PanelType.HIDDIFY, MigrationInput.BACKUP_FILE,
-            "Official Hiddify backup restore workflow.", false)
+            "Official database migration documented by PasarGuard.", true)
     )
 
     fun route(source: PanelType, target: PanelType): MigrationRoute? =

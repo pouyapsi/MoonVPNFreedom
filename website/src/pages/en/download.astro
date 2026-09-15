@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import DownloadView from '../../views/DownloadView.astro';
+import { dictionary } from '../../i18n';
+
+const t = dictionary('en');
+---
+
+<BaseLayout
+  locale="en"
+  slug="download"
+  title={t.download.title}
+  description={t.download.description}
+>
+  <DownloadView locale="en" />
+</BaseLayout>

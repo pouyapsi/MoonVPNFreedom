@@ -1,0 +1,45 @@
+---
+/**
+ * 404 body, shared by `/404` and `/en/404`.
+ *
+ * The links come from the route table so this page cannot point at a slug that no
+ * longer exists.
+ */
+import { dictionary } from '../i18n';
+import { localizePath, type Locale } from '../i18n/locales';
+import { headerRoutes } from '../data/routes';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = dictionary(locale);
+const routes = headerRoutes();
+---
+
+<section class="page-head">
+  <div class="shell">
+    <p class="hero__eyebrow">404</p>
+    <h1>{t.notFound.heading}</h1>
+    <p>{t.notFound.lead}</p>
+
+    <div class="btn-row">
+      <a class="btn btn--primary" href={localizePath(locale, '')}>{t.common.backToHome}</a>
+    </div>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <ul class="chips">
+      {
+        routes.map((route) => (
+          <li>
+            <a class="chip" href={localizePath(locale, route.slug)}>{t.nav[route.navKey]}</a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</section>

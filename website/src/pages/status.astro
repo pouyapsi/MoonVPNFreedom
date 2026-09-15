@@ -1,0 +1,16 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import StatusView from '../views/StatusView.astro';
+import { dictionary } from '../i18n';
+
+const t = dictionary('fa');
+---
+
+<BaseLayout
+  locale="fa"
+  slug="status"
+  title={t.status.title}
+  description={t.status.description}
+>
+  <StatusView locale="fa" />
+</BaseLayout>
