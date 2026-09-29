@@ -44,9 +44,12 @@ import androidx.compose.ui.unit.dp
 import com.moonvpn.freedom.billing.TonWalletLauncher
 import com.moonvpn.freedom.data.model.Constants
 import com.moonvpn.freedom.data.remote.ServerPlan
+import com.moonvpn.freedom.data.remote.DomainQuote
+import com.moonvpn.freedom.data.remote.DomainQuoteService
 import com.moonvpn.freedom.data.remote.StaticServerCatalogue
 import com.moonvpn.freedom.data.remote.StoreOrder
 import com.moonvpn.freedom.data.remote.StoreOrderService
+import com.moonvpn.freedom.data.remote.StorePriceContract
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.launch
@@ -61,11 +64,15 @@ fun BuyVpsScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val orderService = remember { StoreOrderService() }
+    val domainService = remember { DomainQuoteService() }
     var product by remember { mutableStateOf(PurchaseProduct.SERVER) }
     var plans by remember { mutableStateOf(emptyList<ServerPlan>()) }
     var selectedProvider by remember { mutableStateOf<String?>(null) }
     var providerMenuExpanded by remember { mutableStateOf(false) }
     var selectedPlan by remember { mutableStateOf<ServerPlan?>(null) }
+    var domainQuotes by remember { mutableStateOf(emptyList<DomainQuote>()) }
+    var selectedDomain by remember { mutableStateOf<DomainQuote?>(null) }
+    var domainLoading by remember { mutableStateOf(false) }
     var email by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     var order by remember { mutableStateOf<StoreOrder?>(null) }
@@ -97,7 +104,7 @@ fun BuyVpsScreen(
         selectedPlan?.let { "${it.provider} ${it.name}" }
             ?: localText("سرور خارجی", "Foreign VPS", "Зарубежный VPS", "海外 VPS")
     } else {
-        localText("دامنه", "Domain", "Домен", "域名")
+        selectedDomain?.domainName ?: localText("دامنه", "Domain", "Домен", "域名")
     }
 
     Column(
@@ -126,24 +133,24 @@ fun BuyVpsScreen(
             FilterChip(
                 selected = product == PurchaseProduct.DOMAIN,
                 onClick = { product = PurchaseProduct.DOMAIN; order = null },
-                label = { Text(localText("دامنه — ۶ دلار", "Domain — $6", "Домен — $6", "域名 — $6")) },
+                label = { Text(localText("دامنه", "Domain", "Домен", "域名")) },
                 modifier = Modifier.weight(1f)
             )
         }
 
         if (product == PurchaseProduct.SERVER) {
             Text(localText(
-                "${plans.size} پلن قابل سفارش؛ قیمت نمایش‌داده‌شده شامل ۳۰٪ هزینه خدمات است.",
-                "${plans.size} orderable plans; displayed prices include the 30% service margin.",
-                "Доступно планов: ${plans.size}; цена включает сервисную наценку 30%.",
-                "${plans.size} 个可订购方案；显示价格已包含 30% 服务费。"
+                "${plans.size} پلن سرور؛ قیمت نمایش‌داده‌شده شامل ۲۰٪ هزینه خدمات است.",
+                "${plans.size} server plans; displayed prices include the 20% service margin.",
+                "Доступно планов: ${plans.size}; цена включает сервисную наценку 20%.",
+                "${plans.size} 个可订购方案；显示价格已包含 20% 服务费。"
             ), color = MaterialTheme.colorScheme.secondary)
             if (usingStaticCatalogue) {
                 Text(localText(
-                    "فهرست پایه نمایش داده شده است؛ موجودی نهایی هنگام ثبت سفارش دوباره تأیید می‌شود.",
-                    "The fallback catalogue is shown; final availability is confirmed when ordering.",
-                    "Показан резервный каталог; наличие подтверждается при оформлении заказа.",
-                    "当前显示备用目录；下单时将再次确认最终库存。"
+                    "فهرست نمونه نمایش داده شده است؛ تا هماهنگ شدن قیمت سرور، ثبت سفارش غیرفعال است.",
+                    "A sample catalogue is shown; ordering is disabled until the server price matches.",
+                    "Показан пример каталога; заказ недоступен до согласования цены сервера.",
+                    "当前显示示例目录；服务器价格一致前无法下单。"
                 ), color = MaterialTheme.colorScheme.primary)
             }
             Box(Modifier.fillMaxWidth()) {
@@ -269,7 +276,7 @@ fun BuyVpsScreen(
                                 style = MaterialTheme.typography.labelSmall
                             )
                             Text(
-                                "+30%  $${"%.2f".format(plan.serviceFeeUsd)}",
+                                "+20%  $${"%.2f".format(plan.serviceFeeUsd)}",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
@@ -279,8 +286,12 @@ fun BuyVpsScreen(
         } else {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(productName, style = MaterialTheme.typography.titleMedium)
-                    Text("USD: $6.00")
+                    Text(localText(
+                        "پنج دامنهٔ ارزانِ قابل ثبت از قیمت روز Cloudflare؛ ۳۰٪ هزینه خدمات به قیمت ثبت سال اول اضافه می‌شود.",
+                        "Five low-cost available domains at today's Cloudflare price, plus a 30% service fee on first-year registration.",
+                        "Пять доступных недорогих доменов по текущей цене Cloudflare плюс 30% сервисного сбора.",
+                        "按 Cloudflare 当日价格推荐五个可注册的低价域名，首年注册价另加 30% 服务费。"
+                    ))
                     Text(localText(
                         "نام کاربری و رمز ورود به سایت تنظیمات دامنه به ایمیل شما ارسال خواهد شد.",
                         "The username and password for the domain-management website will be sent to your email.",
@@ -300,7 +311,14 @@ fun BuyVpsScreen(
         )
         OutlinedTextField(
             value = note,
-            onValueChange = { note = it; order = null },
+            onValueChange = {
+                note = it
+                order = null
+                if (product == PurchaseProduct.DOMAIN) {
+                    domainQuotes = emptyList()
+                    selectedDomain = null
+                }
+            },
             label = { Text(if (product == PurchaseProduct.DOMAIN) {
                 localText("نام دامنه پیشنهادی", "Preferred domain name", "Желаемое имя домена", "首选域名")
             } else {
@@ -308,6 +326,41 @@ fun BuyVpsScreen(
             }) },
             modifier = Modifier.fillMaxWidth()
         )
+
+        if (product == PurchaseProduct.DOMAIN) {
+            OutlinedButton(
+                enabled = !domainLoading && note.isNotBlank(),
+                onClick = {
+                    domainLoading = true
+                    error = null
+                    scope.launch {
+                        runCatching { domainService.cheapestFor(note) }
+                            .onSuccess { domainQuotes = it; selectedDomain = null }
+                            .onFailure { error = it.message }
+                        domainLoading = false
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(localText("بررسی قیمت و موجودی دامنه", "Check domain prices and availability", "Проверить домены", "查询域名价格和可用性")) }
+            if (domainLoading) CircularProgressIndicator()
+            if (!domainLoading && domainQuotes.isEmpty() && error == null) {
+                Text(localText("نام دلخواه را وارد و استعلام کنید.", "Enter a name to request live quotes.", "Введите имя домена.", "输入名称以查询实时价格。"))
+            }
+            domainQuotes.forEach { quote ->
+                val selected = selectedDomain?.domainName == quote.domainName
+                Card(Modifier.fillMaxWidth().clickable { selectedDomain = quote; order = null }) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RadioButton(selected = selected, onClick = null)
+                        Column(Modifier.weight(1f)) {
+                            Text(quote.domainName, style = MaterialTheme.typography.titleSmall)
+                            Text("$${"%.2f".format(quote.providerUsdPrice)} + 30% $${"%.2f".format(quote.serviceFeeUsd)}")
+                            Text(localText("تمدید: $${"%.2f".format(quote.renewalUsdPrice)} پایه", "Renewal base: $${"%.2f".format(quote.renewalUsdPrice)}"))
+                        }
+                        Text("$${"%.2f".format(quote.usdPrice)}", style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+            }
+        }
 
         Text(
             localText(
@@ -372,19 +425,32 @@ fun BuyVpsScreen(
 
         Button(
             enabled = !loading && Patterns.EMAIL_ADDRESS.matcher(email).matches() &&
-                (product == PurchaseProduct.DOMAIN || selectedPlan != null),
+                (if (product == PurchaseProduct.DOMAIN) selectedDomain != null
+                 else selectedPlan != null && !usingStaticCatalogue),
             onClick = {
                 if (order == null) {
                     loading = true; error = null
+                    val quotedUsd = if (product == PurchaseProduct.DOMAIN) selectedDomain?.usdPrice
+                        else selectedPlan?.usdPrice
                     scope.launch {
                         runCatching {
                             orderService.create(
                                 product = product.name.lowercase(),
                                 email = email,
-                                note = note,
-                                sku = selectedPlan?.sku.takeIf { product == PurchaseProduct.SERVER }
+                                note = if (product == PurchaseProduct.DOMAIN) "" else note,
+                                sku = selectedPlan?.sku.takeIf { product == PurchaseProduct.SERVER },
+                                domainName = selectedDomain?.domainName.takeIf { product == PurchaseProduct.DOMAIN }
                             )
-                        }.onSuccess { order = it }.onFailure { error = it.message }
+                        }.onSuccess {
+                            if (quotedUsd == null || !StorePriceContract.matchesOrder(quotedUsd, it.usdPrice)) {
+                                error = localText(
+                                    "قیمت سفارش با قیمت نمایش‌داده‌شده متفاوت است. دوباره استعلام کنید؛ پرداخت را آغاز نکنید.",
+                                    "The order price differs from the quote. Refresh pricing before paying.",
+                                    "Цена заказа отличается от показанной. Обновите цену перед оплатой.",
+                                    "订单价格与报价不同。付款前请重新查询价格。"
+                                )
+                            } else order = it
+                        }.onFailure { error = it.message }
                         loading = false
                     }
                     return@Button

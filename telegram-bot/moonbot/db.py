@@ -169,6 +169,7 @@ def initialize() -> None:
         # Late-added columns go here, one ALTER each, ignoring only "already there".
         for table, column, definition in (
             ("users", "email", "TEXT NOT NULL DEFAULT ''"),
+            ("users", "backend_user_id", "TEXT NOT NULL DEFAULT ''"),
             ("orders", "delivery", "TEXT NOT NULL DEFAULT ''"),
             # Panel provisioning: how much traffic a plan carries, which panel it
             # is minted on, and what the panel called the account it created.

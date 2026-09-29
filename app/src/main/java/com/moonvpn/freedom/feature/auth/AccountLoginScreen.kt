@@ -33,6 +33,7 @@ import com.moonvpn.freedom.data.auth.AuthResult
 import com.moonvpn.freedom.data.auth.AuthService
 import com.moonvpn.freedom.data.auth.AuthSessionRepository
 import com.moonvpn.freedom.data.license.LicenseRepository
+import com.moonvpn.freedom.data.sync.AccountServerSyncService
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.ui.components.WizardBackButton
 import kotlinx.coroutines.launch
@@ -55,6 +56,8 @@ fun AccountLoginScreen(
     var confirmPasswordVisible by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var pendingEmail by remember { mutableStateOf<String?>(null) }
+    var codeExpiresInMinutes by remember { mutableStateOf(15) }
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(savedSession?.userId, LicenseRepository.isPlus()) {
@@ -72,6 +75,44 @@ fun AccountLoginScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         WizardBackButton(onBack)
+        if (pendingEmail != null) {
+            Text(localText("تأیید ایمیل", "Verify email", "Подтвердить адрес", "验证邮箱"), style = MaterialTheme.typography.headlineMedium)
+            EmailVerificationPanel(
+                email = pendingEmail.orEmpty(),
+                expiresInMinutes = codeExpiresInMinutes,
+                loading = loading,
+                onVerify = { code ->
+                    loading = true
+                    error = null
+                    scope.launch {
+                        when (val result = AuthService.verifyEmail(pendingEmail.orEmpty(), code)) {
+                            is AuthResult.Success -> {
+                                AuthSessionRepository.save(result.response)
+                                AccountServerSyncService.synchronize()
+                                loading = false
+                                onAuthenticated(result.response.plan.equals("plus", ignoreCase = true))
+                            }
+                            is AuthResult.Failed -> { loading = false; error = result.message }
+                            is AuthResult.PendingVerification -> { loading = false }
+                        }
+                    }
+                },
+                onResend = {
+                    loading = true
+                    error = null
+                    scope.launch {
+                        when (val result = AuthService.resendCode(pendingEmail.orEmpty())) {
+                            is AuthResult.PendingVerification -> { codeExpiresInMinutes = result.expiresInMinutes; loading = false }
+                            is AuthResult.Failed -> { loading = false; error = result.message }
+                            is AuthResult.Success -> { loading = false }
+                        }
+                    }
+                },
+                onChangeEmail = { pendingEmail = null }
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            return@Column
+        }
         Text(
             text = if (createAccount) {
                 localText("ساخت حساب MoonGate", "Create MoonGate account", "Создать аккаунт MoonGate", "创建 MoonGate 账户")
@@ -181,12 +222,24 @@ fun AccountLoginScreen(
                     when (result) {
                         is AuthResult.Success -> {
                             AuthSessionRepository.save(result.response)
+                            AccountServerSyncService.synchronize()
                             loading = false
                             onAuthenticated(result.response.plan.equals("plus", ignoreCase = true))
                         }
                         is AuthResult.Failed -> {
                             loading = false
-                            error = result.message
+                            if (!createAccount && result.httpStatus == 412 &&
+                                Patterns.EMAIL_ADDRESS.matcher(identifier.trim()).matches()
+                            ) {
+                                pendingEmail = identifier.trim()
+                            } else {
+                                error = result.message
+                            }
+                        }
+                        is AuthResult.PendingVerification -> {
+                            pendingEmail = result.email
+                            codeExpiresInMinutes = result.expiresInMinutes
+                            loading = false
                         }
                     }
                 }

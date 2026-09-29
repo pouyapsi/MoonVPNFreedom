@@ -1,15 +1,18 @@
 """
 MoonGate API client — the only bridge between the bot and the app's backend.
 
-The bot buys nothing on its own behalf. It signs in once with its own MoonGate
-administrator account and uses exactly two capabilities:
+The bot buys nothing on its own behalf. Account linking uses a dedicated service
+secret and two narrow integration endpoints; Plus delivery can separately sign
+in with a MoonGate administrator account when that optional product is enabled:
 
-  * find an account by email        → GET  /v1/admin/users?search=<email>
-  * extend that account's Plus      → POST /v1/admin/users/<id> {grant_plus_days}
+  * link Telegram with a one-time code → POST /v1/integrations/telegram/link
+  * read the linked canonical account  → GET  /v1/integrations/telegram/users/<id>
+  * find an account by email           → GET  /v1/admin/users?search=<email>
+  * extend that account's Plus         → POST /v1/admin/users/<id> {grant_plus_days}
 
-Nothing else. The bot never reads a password, never creates an account and never
-touches server credentials, so a compromise of the bot cannot mint MoonGate
-accounts — it can only extend Plus on accounts that already exist.
+The bot never reads a customer's password, never creates an account and never
+touches saved server credentials. The service secret cannot grant Plus or access
+the administrator API.
 
 The session token is held in module scope for its lifetime and is never written to
 the database or a log, matching how the website holds it.
@@ -46,6 +49,10 @@ class MoonGateNotConfigured(RuntimeError):
 
 class AccountNotFound(RuntimeError):
     """No MoonGate account holds that email address."""
+
+
+class InvalidLinkCode(RuntimeError):
+    """The one-time account link code is invalid or expired."""
 
 
 def configured() -> bool:
@@ -157,3 +164,49 @@ def health() -> bool:
     except (MoonGateUnavailable, AccountNotFound):
         return False
     return bool(body)
+
+
+def _service_request(method: str, path: str, *, json_body: Any = None) -> Any:
+    key = config.moongate_service_key()
+    if not key:
+        raise MoonGateNotConfigured("MOONBOT_MOONGATE_SERVICE_KEY is not set.")
+    url = f"{config.moongate_api()}{path}"
+    try:
+        response = requests.request(
+            method,
+            url,
+            json=json_body,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "MoonGateBot/1.0",
+                "X-MoonGate-Bot-Key": key,
+            },
+            timeout=20,
+        )
+    except requests.RequestException as error:
+        raise MoonGateUnavailable(str(error)) from error
+    if response.status_code == 404:
+        raise InvalidLinkCode(path)
+    if response.status_code >= 400:
+        raise MoonGateUnavailable(f"{path}: HTTP {response.status_code}")
+    return response.json() if response.content else None
+
+
+def link_telegram(code: str, telegram_id: int, username: str, first_name: str) -> dict[str, Any]:
+    return _service_request(
+        "POST",
+        "/v1/integrations/telegram/link",
+        json_body={
+            "code": code.strip().upper(),
+            "telegram_id": telegram_id,
+            "username": username,
+            "first_name": first_name,
+        },
+    ) or {}
+
+
+def linked_telegram_user(telegram_id: int) -> dict[str, Any] | None:
+    try:
+        return _service_request("GET", f"/v1/integrations/telegram/users/{telegram_id}")
+    except InvalidLinkCode:
+        return None

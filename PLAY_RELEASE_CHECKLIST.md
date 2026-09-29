@@ -28,13 +28,17 @@
 - App access instructions for review if a reviewer needs a Plus test account.
 - Content rating, target audience, screenshots, feature graphic, support email,
   and account/data deletion instructions where applicable.
-- Review VPN and device/network abuse policies before adding any on-device
-  `VpnService`; the current app is a remote server manager and does not declare
-  `VpnService`.
+- Complete the Play Console `VpnService` declaration for the built-in VPN,
+  show the user disclosure and consent flow, and describe tunneling accurately
+  in the listing, privacy policy, website and Data safety form.
+- Provide an in-app and public web path for account deletion and associated
+  data deletion, subject to a documented legal-retention exception.
+- Use Google Play Billing for Plus and any other in-app digital purchases in
+  the Play-distributed variant unless an enrolled exception applies.
 
 ## Release checks
 
-- Replace `FakeMoonVpnApi` with the production HTTPS implementation.
+- Verify the production HTTPS backend and email-verification flow end to end.
 - Verify no SSH password, wallet secret, token, email, or transaction hash is
   written to logs, backups, crash reports, or analytics.
 - Run unit, UI, lint, debug build, and release bundle tasks.

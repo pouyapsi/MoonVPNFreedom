@@ -11,7 +11,6 @@ class XrayAutoLatencyTester(
 ) {
     fun test(candidates: List<XrayCandidate>, rounds: Int = 3): List<LatencyEvidence> {
         require(candidates.isNotEmpty()) { "No usable configurations were imported." }
-        require(expectedExitIps.isNotEmpty()) { "The selected server has no verifiable IP address." }
         val delays = candidates.associate { it.id to mutableListOf<Double>() }
         repeat(rounds.coerceIn(2, 5)) { round ->
             candidates.chunked(5).forEach { batch ->

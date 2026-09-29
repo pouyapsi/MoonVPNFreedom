@@ -16,6 +16,13 @@ data class PanelCatalogEntry(
 
 object PanelCatalog {
     val activeEntries = listOf(
+        PanelCatalogEntry(PanelType.HIDDIFY, "Hiddify Manager — TEST",
+            listOf("Xray", "Sing-box", "Reality", "Hysteria2", "TUIC"),
+            listOf("Clean Ubuntu 22.04 server"),
+            listOf("Testing release; use a clean server with no other panel"),
+            rank = 1,
+            stars = 3,
+            recommendation = "Hiddify 13 testing release"),
         PanelCatalogEntry(PanelType.THREE_X_UI, "3x-ui",
             listOf("Xray", "WireGuard", "Hysteria2", "REST API"),
             listOf("Supported Linux distribution"),
@@ -41,10 +48,6 @@ object PanelCatalog {
     )
 
     val futureEntries = listOf(
-        PanelCatalogEntry(PanelType.HIDDIFY, "Hiddify Manager",
-            listOf("Xray", "Sing-box", "Reality", "Hysteria2", "TUIC"),
-            listOf("Clean Ubuntu 22.04 server"),
-            listOf("Planned for a later app update; installer may conflict with other services")),
         PanelCatalogEntry(PanelType.MARZNESHIN, "Marzneshin",
             listOf("Xray through Marznode", "Multi-node", "REST API"),
             listOf("Docker Compose", "Marznode configuration"),

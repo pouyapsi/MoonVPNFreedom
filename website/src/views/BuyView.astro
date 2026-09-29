@@ -13,6 +13,7 @@
 import { dictionary } from '../i18n';
 import type { Locale } from '../i18n/locales';
 import { localizePath } from '../i18n/locales';
+import { PLUS_PRICE } from '../data/pricing';
 
 interface Props {
   locale: Locale;
@@ -44,7 +45,9 @@ const accountPath = localizePath(locale, 'account');
         <dl class="datalist">
           <div>
             <dt>{t.buy.planPriceLabel}</dt>
-            <dd id="buy-price">{t.common.notAvailable}</dd>
+            <dd id="buy-price">
+              {PLUS_PRICE.amountTon.toLocaleString(locale === 'fa' ? 'fa-IR' : 'en-US')} {PLUS_PRICE.currency}
+            </dd>
           </div>
           <div>
             <dt>{t.pricing.rows.validity}</dt>
@@ -411,7 +414,9 @@ const accountPath = localizePath(locale, 'account');
               ? strings.notAvailable
               : created.toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' }),
             methodName(order.method_id),
-            money(order.usd_price),
+            order.amount_ton !== null
+              ? `${order.amount_ton.toLocaleString(locale, { maximumFractionDigits: 4 })} TON · ${money(order.usd_price)}`
+              : money(order.usd_price),
             statusText(order.status),
             order.admin_note ?? '',
           ];

@@ -18,8 +18,9 @@ object AuthSessionRepository {
         val userId = record?.optString("user_id").orEmpty()
         val email = record?.optString("email").orEmpty()
         val username = record?.optString("username").orEmpty()
+        val role = record?.optString("role", "user").orEmpty()
         session = if (token.isNotBlank() && userId.isNotBlank()) {
-            AuthSession(token, userId, email, username)
+            AuthSession(token, userId, email, username, role)
         } else {
             null
         }
@@ -40,13 +41,15 @@ object AuthSessionRepository {
             token = response.token,
             userId = response.userId,
             email = response.email,
-            username = response.username
+            username = response.username,
+            role = response.role
         )
         secureStorage?.write(JSONObject()
             .put("token", response.token)
             .put("user_id", response.userId)
             .put("email", response.email)
             .put("username", response.username)
+            .put("role", response.role)
             .put("plan", response.plan.lowercase())
             .put("permanent", response.permanent)
             .put("expires_at", response.expiresAt ?: JSONObject.NULL)

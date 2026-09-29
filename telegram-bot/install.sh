@@ -143,6 +143,7 @@ if [[ ! $keep =~ ^[Yy]$ ]]; then
         printf 'MOONBOT_MODEL_OPUS=claude-opus-5\n'
         printf 'MOONBOT_CREDIT_TOKENS=1000\n'
         printf 'MOONBOT_MOONGATE_API=https://moongate.digshop.org\n'
+        printf 'MOONBOT_MOONGATE_SERVICE_KEY=\n'
         printf 'MOONBOT_MOONGATE_EMAIL=%s\n' "${MG_EMAIL:-}"
         printf 'MOONBOT_MOONGATE_PASSWORD=%s\n' "${MG_PASSWORD:-}"
         printf 'MOONBOT_SUPPORT=%s\n' "${SUPPORT:-}"

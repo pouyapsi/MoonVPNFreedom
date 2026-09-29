@@ -108,6 +108,8 @@ internal object HiddifyRemoteScripts {
         fi
         install -d -m 700 /var/lib/moonvpn
 
+        ${HiddifyRuntimeCompatibility.shellHelpers}
+
         find_base() {
           for candidate in /opt/hiddify-manager /opt/hiddify-config /opt/hiddify-server; do
             if [ -d "${'$'}candidate" ]; then printf '%s\n' "${'$'}candidate"; return 0; fi
@@ -127,6 +129,118 @@ internal object HiddifyRemoteScripts {
           { systemctl is-active --quiet hiddify-panel 2>/dev/null ||
             docker ps --format '{{.Names}}' 2>/dev/null | grep -qi hiddify; } &&
           ss -lnt 2>/dev/null | grep -Eq ':(80|443)[[:space:]]'
+        }
+        hiddify13_layout() {
+          base="${'$'}1"
+          [ -d "${'$'}base/services/panel" ]
+        }
+        find_hiddify_acme_client() {
+          base="${'$'}1"
+          for candidate in \
+            "${'$'}base/services/acme.sh/lib/acme.sh" \
+            "${'$'}base/data/services/acme.sh/lib/acme.sh"; do
+            if [ -x "${'$'}candidate" ]; then
+              printf '%s\n' "${'$'}candidate"
+              return 0
+            fi
+          done
+          return 1
+        }
+        wait_for_package_manager() {
+          for n in ${'$'}(seq 1 120); do
+            if ! pgrep -x apt >/dev/null 2>&1 &&
+               ! pgrep -x apt-get >/dev/null 2>&1 &&
+               ! pgrep -x dpkg >/dev/null 2>&1; then
+              return 0
+            fi
+            sleep 5
+          done
+          echo 'The package manager remained busy for ten minutes.' >&2
+          return 72
+        }
+        repair_interrupted_package_state() {
+          reinstall_packages=${'$'}(
+            dpkg-query -W -f='${'$'}{binary:Package}\t${'$'}{db:Status-Abbrev}\n' 2>/dev/null |
+              awk '${'$'}2 ~ /R/ && ${'$'}1 ~ /^[A-Za-z0-9][A-Za-z0-9+.-]*(:[A-Za-z0-9][A-Za-z0-9-]*)?${'$'}/ {print ${'$'}1}'
+          )
+          audit=${'$'}(dpkg --audit 2>/dev/null || true)
+          if [ -z "${'$'}reinstall_packages" ] && [ -z "${'$'}audit" ]; then
+            return 0
+          fi
+          echo 'MOON_HIDDIFY_REPAIRING_PACKAGE_STATE=1' >> "${'$'}log"
+          wait_for_package_manager
+          DEBIAN_FRONTEND=noninteractive dpkg --configure -a >> "${'$'}log" 2>&1 || true
+          if [ -n "${'$'}reinstall_packages" ]; then
+            # Package names come only from dpkg-query and are validated by awk above.
+            DEBIAN_FRONTEND=noninteractive apt-get install -y --reinstall -- \
+              ${'$'}reinstall_packages >> "${'$'}log" 2>&1 || {
+                echo 'Reinstalling interrupted Hiddify dependencies failed.' >&2
+                return 72
+              }
+          fi
+          DEBIAN_FRONTEND=noninteractive apt-get -f install -y >> "${'$'}log" 2>&1 || {
+            echo 'Repairing interrupted package dependencies failed.' >&2
+            return 72
+          }
+          DEBIAN_FRONTEND=noninteractive dpkg --configure -a >> "${'$'}log" 2>&1 || {
+            echo 'Completing interrupted package configuration failed.' >&2
+            return 72
+          }
+          if dpkg-query -W -f='${'$'}{db:Status-Abbrev}\n' 2>/dev/null | grep -q 'R'; then
+            echo 'The package manager still reports packages requiring reinstallation.' >&2
+            return 72
+          fi
+          echo 'MOON_HIDDIFY_PACKAGE_STATE_READY=1' >> "${'$'}log"
+        }
+        hiddify_runtime_dependencies_ready() {
+          base="${'$'}1"
+          hiddify13_layout "${'$'}base" || return 0
+          [ -x /usr/sbin/haproxy ] &&
+          find_hiddify_acme_client "${'$'}base" >/dev/null &&
+          [ -s "${'$'}base/data/services/acme.sh/acme.sh.env" ]
+        }
+        hiddify_tls_frontend_ready() {
+          base="${'$'}1"
+          hiddify_runtime_dependencies_ready "${'$'}base" &&
+          systemctl is-active --quiet hiddify-haproxy 2>/dev/null &&
+          ss -lnt 2>/dev/null | grep -Eq '127[.]0[.]0[.]1:901[[:space:]]'
+        }
+        repair_hiddify_runtime_dependencies() {
+          base="${'$'}1"
+          hiddify13_layout "${'$'}base" || return 0
+          runtime_repaired=1
+          repair_interrupted_package_state
+          if [ ! -x /usr/sbin/haproxy ]; then
+            script="${'$'}base/services/haproxy/install.sh"
+            [ -f "${'$'}script" ] || {
+              echo 'Hiddify 13 HAProxy installer is missing.' >&2
+              return 72
+            }
+            echo 'MOON_HIDDIFY_REPAIRING_HAPROXY=1' >> "${'$'}log"
+            (cd "${'$'}base/services/haproxy" && TERM=xterm-256color bash "${'$'}script") \
+              >> "${'$'}log" 2>&1 || true
+          fi
+          if ! find_hiddify_acme_client "${'$'}base" >/dev/null ||
+             [ ! -s "${'$'}base/data/services/acme.sh/acme.sh.env" ]; then
+            script="${'$'}base/services/acme.sh/install.sh"
+            [ -f "${'$'}script" ] || {
+              echo 'Hiddify 13 ACME installer is missing.' >&2
+              return 72
+            }
+            echo 'MOON_HIDDIFY_REPAIRING_ACME=1' >> "${'$'}log"
+            (cd "${'$'}base/services/acme.sh" && TERM=xterm-256color bash "${'$'}script") \
+              >> "${'$'}log" 2>&1 || true
+          fi
+          systemctl daemon-reload
+          if ! hiddify_runtime_dependencies_ready "${'$'}base"; then
+            echo 'Hiddify 13 runtime dependency repair did not complete.' >&2
+            command -v haproxy >&2 || true
+            ls -l "${'$'}base/services/acme.sh/lib/acme.sh" \
+              "${'$'}base/data/services/acme.sh/lib/acme.sh" \
+              "${'$'}base/data/services/acme.sh/acme.sh.env" >&2 2>/dev/null || true
+            return 72
+          fi
+          echo 'MOON_HIDDIFY_RUNTIME_DEPENDENCIES_READY=1' >> "${'$'}log"
         }
         installation_exists() {
           find_base >/dev/null 2>&1 ||
@@ -177,8 +291,7 @@ internal object HiddifyRemoteScripts {
         panel_cli_ready() {
           base=${'$'}(find_base) || return 1
           python_bin=${'$'}(find_panel_python "${'$'}base") || return 1
-          panel_workdir="${'$'}base/hiddify-panel"
-          [ -d "${'$'}panel_workdir" ] || panel_workdir="${'$'}base"
+          panel_workdir=${'$'}(find_panel_workdir "${'$'}base") || return 1
           (
             cd "${'$'}panel_workdir"
             timeout 45 "${'$'}python_bin" -m hiddifypanel admin-links 2>/dev/null
@@ -187,7 +300,7 @@ internal object HiddifyRemoteScripts {
         run_official_install() {
           : > "${'$'}log"
           TERM=xterm-256color CREATE_EASYSETUP_LINK=true \
-            bash /tmp/moon-hiddify-release.sh release --no-gui >"${'$'}log" 2>&1 &
+            bash /tmp/moon-hiddify-release.sh ${HiddifyRuntimeCompatibility.INSTALL_CHANNEL} --no-gui >"${'$'}log" 2>&1 &
           installer_pid=${'$'}!
           ready_seen=0
           for n in ${'$'}(seq 1 150); do
@@ -204,7 +317,10 @@ internal object HiddifyRemoteScripts {
               fi
               return "${'$'}status"
             fi
-            if [ "${'$'}n" -ge 12 ] && healthy && panel_cli_ready; then
+            base=${'$'}(find_base 2>/dev/null || true)
+            if [ "${'$'}n" -ge 12 ] && [ -n "${'$'}base" ] && healthy && panel_cli_ready &&
+               hiddify_runtime_dependencies_ready "${'$'}base" &&
+               grep -Eq '####100####.*Done|Finished!' "${'$'}log"; then
               ready_seen=${'$'}((ready_seen + 1))
             else
               ready_seen=0
@@ -232,38 +348,46 @@ internal object HiddifyRemoteScripts {
         }
         run_apply_configs() {
           base="${'$'}1"
-          if [ ! -f "${'$'}base/apply_configs.sh" ]; then
+          apply_script=${'$'}(find_apply_script "${'$'}base" || true)
+          if [ -z "${'$'}apply_script" ]; then
             echo 'Hiddify apply_configs.sh was not found after setup finalization.' >&2
             return 69
           fi
-          TERM=xterm-256color bash "${'$'}base/apply_configs.sh" --no-gui --no-log \
-            >> "${'$'}log" 2>&1 &
+          apply_log=${'$'}(mktemp /tmp/moon-hiddify-apply.XXXXXX.log)
+          TERM=xterm-256color bash "${'$'}apply_script" --no-gui --no-log \
+            > "${'$'}apply_log" 2>&1 &
           apply_pid=${'$'}!
-          healthy_seen=0
+          finished_seen=0
           for n in ${'$'}(seq 1 120); do
             if ! kill -0 "${'$'}apply_pid" 2>/dev/null; then
               set +e
               wait "${'$'}apply_pid"
               status=${'$'}?
               set -e
+              cat "${'$'}apply_log" >> "${'$'}log"
+              rm -f "${'$'}apply_log"
               return "${'$'}status"
             fi
-            if healthy; then
-              healthy_seen=${'$'}((healthy_seen + 1))
+            if grep -Eq '####100####.*Done|Finished!' "${'$'}apply_log"; then
+              finished_seen=${'$'}((finished_seen + 1))
             else
-              healthy_seen=0
+              finished_seen=0
             fi
-            if [ "${'$'}n" -ge 30 ] && [ "${'$'}healthy_seen" -ge 6 ]; then
-              echo 'MOON_HIDDIFY_APPLY_READY_BUT_STILL_RUNNING=1' >> "${'$'}log"
+            if [ "${'$'}finished_seen" -ge 6 ] && hiddify_tls_frontend_ready "${'$'}base"; then
+              cat "${'$'}apply_log" >> "${'$'}log"
+              rm -f "${'$'}apply_log"
               kill_process_tree "${'$'}apply_pid"
               sleep 5
               kill -0 "${'$'}apply_pid" 2>/dev/null && force_kill_process_tree "${'$'}apply_pid" || true
               wait "${'$'}apply_pid" 2>/dev/null || true
+              echo 'MOON_HIDDIFY_APPLY_READY_BUT_STILL_RUNNING=1' >> "${'$'}log"
               return 0
             fi
             sleep 5
           done
           echo 'MOON_HIDDIFY_APPLY_HARD_TIMEOUT=1' >> "${'$'}log"
+          cat "${'$'}apply_log" >> "${'$'}log"
+          rm -f "${'$'}apply_log"
           kill_process_tree "${'$'}apply_pid"
           sleep 5
           kill -0 "${'$'}apply_pid" 2>/dev/null && force_kill_process_tree "${'$'}apply_pid" || true
@@ -273,11 +397,12 @@ internal object HiddifyRemoteScripts {
         build_admin_candidates() {
           base="${'$'}1"
           python_bin=${'$'}(find_panel_python "${'$'}base")
-          panel_workdir="${'$'}base/hiddify-panel"
-          [ -d "${'$'}panel_workdir" ] || panel_workdir="${'$'}base"
+          panel_workdir=${'$'}(find_panel_workdir "${'$'}base")
           cd "${'$'}panel_workdir"
           MOON_HIDDIFY_PUBLIC_HOST="${'$'}public_host" MOON_HIDDIFY_PROFILE="${'$'}hiddify_profile" \
-            MOON_HIDDIFY_ADMIN_PASSWORD="${'$'}hiddify_admin_password" "${'$'}python_bin" - <<'PY_HIDDIFY_ADMIN'
+            MOON_HIDDIFY_ADMIN_PASSWORD="${'$'}hiddify_admin_password" \
+            MOON_HIDDIFY_MANAGER_VERSION="${'$'}(hiddify_manager_version "${'$'}base")" \
+            "${'$'}python_bin" - <<'PY_HIDDIFY_ADMIN'
 import os
 import re
 import subprocess
@@ -289,9 +414,15 @@ from hiddifypanel.models import AdminUser, ConfigEnum, Domain, DomainType, Proxy
 from hiddifypanel import hutils
 from hiddifypanel.panel import hiddify as panel_hiddify
 
+try:
+    from hiddifypanel.models import CustomProxy
+except ImportError:
+    CustomProxy = None
+
 host = os.environ.get("MOON_HIDDIFY_PUBLIC_HOST", "").strip().lower().rstrip(".")
 profile_raw = os.environ.get("MOON_HIDDIFY_PROFILE", "")
 admin_password = os.environ.get("MOON_HIDDIFY_ADMIN_PASSWORD", "")
+manager_version = os.environ.get("MOON_HIDDIFY_MANAGER_VERSION", "unknown").strip() or "unknown"
 if len(admin_password) < 12 or any(ord(char) < 32 or ord(char) == 127 for char in admin_password):
     raise RuntimeError("Hiddify requires an administrator password of at least 12 characters.")
 requested_profiles = {part.strip() for part in profile_raw.split(",") if part.strip()}
@@ -363,6 +494,29 @@ def config_key(name):
 def bool_value(value):
     return str(value).strip().lower() in {"1", "true", "yes", "on"}
 
+def domain_is_sub_link_only(domain):
+    checker = getattr(domain, "is_sub_link_only", None)
+    if callable(checker):
+        return bool(checker())
+    return bool(getattr(domain, "sub_link_only", False))
+
+def direct_domain_values(value):
+    result = {
+        "domain": value,
+        "mode": DomainType.direct,
+        "alias": "MoonGate",
+        "cdn_ip": "",
+        "servernames": "",
+        "grpc": False,
+        "resolve_ip": False,
+        "show_domains": [],
+        "extra_params": "{}",
+        "child_id": 0,
+    }
+    if hasattr(Domain, "sub_link_only"):
+        result["sub_link_only"] = False
+    return result
+
 def set_bool(name, value):
     key = config_key(name)
     if key is not None:
@@ -405,6 +559,49 @@ def proxy_profile(proxy):
         return "tuic_v5"
     return None
 
+def custom_proxy_profile(proxy):
+    proto = enum_value(proxy.proto)
+    transport = enum_value(proxy.transport)
+    tls_layer = enum_value(proxy.tls_layer)
+    categories = {str(item).strip().lower() for item in (proxy.categories or [])}
+    slug = str(proxy.slug or "").strip().lower()
+
+    if proto == "vless" and "reality" in categories:
+        return "vless_reality"
+    if proto == "vless" and transport == "xhttp":
+        return "vless_xhttp"
+    if proto == "vless" and transport == "grpc":
+        return "vless_grpc"
+    if (
+        proto == "vless"
+        and transport in {"http", "tcp"}
+        and "tls" in categories
+        and tls_layer in {"tls", "tls_h1", "tls_h2"}
+    ):
+        return "vless_tls"
+    if proto == "vmess" and transport == "ws":
+        return "vmess_ws"
+    if (
+        proto == "trojan"
+        and transport in {"http", "tcp"}
+        and "tls" in categories
+    ):
+        return "trojan_tls"
+    if (
+        "shadowsocks2022" in slug
+        or (
+            proto == "shadowsocks"
+            and "shadowsocks" in categories
+            and "shadowtls" not in categories
+        )
+    ):
+        return "shadowsocks_2022"
+    if proto == "hysteria2":
+        return "hysteria2"
+    if proto == "tuic":
+        return "tuic_v5"
+    return None
+
 app = hiddifypanel.create_app(app_mode="cli")
 with app.app_context():
     changed = False
@@ -422,23 +619,10 @@ with app.app_context():
         or (existing.alias or "") != "MoonGate"
         or bool(existing.grpc)
         or bool(existing.resolve_ip)
-        or bool(existing.sub_link_only)
+        or domain_is_sub_link_only(existing)
     )
     if needs_domain_update:
-        Domain.add_or_update(
-            domain=host,
-            mode=DomainType.direct,
-            alias="MoonGate",
-            sub_link_only=False,
-            cdn_ip="",
-            servernames="",
-            grpc=False,
-            resolve_ip=False,
-            show_domains=[],
-            extra_params="{}",
-            child_id=0,
-            commit=False,
-        )
+        Domain.add_or_update(commit=False, **direct_domain_values(host))
         changed = True
     deleted = Domain.query.filter(
         Domain.child_id == 0,
@@ -487,21 +671,43 @@ with app.app_context():
     enabled_count = 0
     total_count = 0
     enabled_profiles = set()
-    for proxy in Proxy.query.filter(Proxy.child_id == 0).all():
-        total_count += 1
-        profile = proxy_profile(proxy)
-        selected = profile in requested_profiles
-        if proxy.enable != selected:
-            proxy.enable = selected
-            changed = True
-        if selected:
-            enabled_count += 1
-            enabled_profiles.add(profile)
+    custom_rows = (
+        CustomProxy.query.filter(CustomProxy.child_id == 0).all()
+        if CustomProxy is not None
+        else []
+    )
+    if custom_rows:
+        proxy_model = "custom_v3"
+        for proxy in custom_rows:
+            profile = custom_proxy_profile(proxy)
+            if profile is None:
+                continue
+            total_count += 1
+            selected = profile in requested_profiles
+            if proxy.enable != selected:
+                proxy.enable = selected
+                changed = True
+            if selected:
+                enabled_count += 1
+                enabled_profiles.add(profile)
+    else:
+        proxy_model = "legacy"
+        for proxy in Proxy.query.filter(Proxy.child_id == 0).all():
+            total_count += 1
+            profile = proxy_profile(proxy)
+            selected = profile in requested_profiles
+            if proxy.enable != selected:
+                proxy.enable = selected
+                changed = True
+            if selected:
+                enabled_count += 1
+                enabled_profiles.add(profile)
 
     missing_profiles = requested_profiles - enabled_profiles
     if missing_profiles:
         raise RuntimeError(
-            "Hiddify 12.3.3 did not provide proxy rows for: " + ",".join(sorted(missing_profiles))
+            f"Hiddify {manager_version} did not provide proxy rows for: "
+            + ",".join(sorted(missing_profiles))
         )
     if enabled_count == 0:
         raise RuntimeError("Hiddify setup produced no enabled proxy rows.")
@@ -529,8 +735,10 @@ with app.app_context():
     print("MOON_HIDDIFY_SETUP_FINALIZED=1")
     print("MOON_HIDDIFY_CONFIG_PROFILE=" + ",".join(sorted(requested_profiles)))
     print(f"MOON_HIDDIFY_ENABLED_PROXY_COUNT={enabled_count}/{total_count}")
+    print("MOON_HIDDIFY_PROXY_MODEL=" + proxy_model)
+    print("MOON_HIDDIFY_MANAGER_VERSION=" + manager_version)
     password_fingerprint = hashlib.sha256(admin_password.encode()).hexdigest()
-    state_material = host + "|" + ",".join(sorted(requested_profiles)) + "|" + password_fingerprint
+    state_material = manager_version + "|" + host + "|" + ",".join(sorted(requested_profiles)) + "|" + password_fingerprint
     print("MOON_HIDDIFY_STATE_SIGNATURE=" + hashlib.sha256(state_material.encode()).hexdigest())
 PY_HIDDIFY_ADMIN
         }
@@ -573,10 +781,7 @@ ${if (installIfMissing) """
 
 ${if (installIfMissing) """
         if ! healthy; then
-          curl -fsSL \
-            https://raw.githubusercontent.com/hiddify/Hiddify-Manager/refs/heads/main/common/download.sh \
-            -o /tmp/moon-hiddify-release.sh
-          chmod 700 /tmp/moon-hiddify-release.sh
+          download_release_bootstrap /tmp/moon-hiddify-release.sh
           set +e
           run_official_install
           status=${'$'}?
@@ -600,6 +805,10 @@ ${if (installIfMissing) """
         done
         healthy
         base=${'$'}(find_base)
+        runtime_repaired=0
+        if ! hiddify_runtime_dependencies_ready "${'$'}base"; then
+          repair_hiddify_runtime_dependencies "${'$'}base"
+        fi
 
         admin_output=/var/lib/moonvpn/hiddify-admin-links.log
         build_admin_candidates "${'$'}base" > "${'$'}admin_output"
@@ -610,13 +819,19 @@ ${if (installIfMissing) """
           exit 70
         }
         applied_signature=${'$'}(cat "${'$'}state_file" 2>/dev/null || true)
-        if grep -q '^MOON_HIDDIFY_CONFIG_CHANGED=1${'$'}' "${'$'}admin_output" || \
+        if [ "${'$'}runtime_repaired" -eq 1 ] || \
+           grep -q '^MOON_HIDDIFY_CONFIG_CHANGED=1${'$'}' "${'$'}admin_output" || \
            [ "${'$'}applied_signature" != "${'$'}state_signature" ]; then
           run_apply_configs "${'$'}base"
           build_admin_candidates "${'$'}base" > "${'$'}admin_output"
           chmod 600 "${'$'}admin_output"
           state_signature=${'$'}(grep '^MOON_HIDDIFY_STATE_SIGNATURE=' "${'$'}admin_output" | tail -n 1 | cut -d= -f2- | tr -d '\r' || true)
           printf '%s\n' "${'$'}state_signature" | grep -Eq '^[0-9a-f]{64}${'$'}' || exit 70
+        fi
+        if ! hiddify_tls_frontend_ready "${'$'}base"; then
+          echo 'Hiddify TLS frontend is incomplete after configuration.' >&2
+          systemctl --no-pager --full status hiddify-haproxy.service >&2 2>/dev/null || true
+          exit 72
         fi
         sed -E 's/\x1B\][^\x07]*(\x07|\x1B\\)//g; s/\x1B\[[0-9;?]*[ -/]*[@-~]//g' \
           "${'$'}admin_output" > "${'$'}admin_output.clean" || true
@@ -652,6 +867,7 @@ ${if (installIfMissing) """
 
     fun restore(archive: String): String = """
         set -eu
+        ${HiddifyRuntimeCompatibility.shellHelpers}
         sha256sum -c "$archive.sha256"
         tar -C / -xzf "$archive"
         base=""
@@ -659,8 +875,6 @@ ${if (installIfMissing) """
           if [ -d "${'$'}candidate" ]; then base="${'$'}candidate"; break; fi
         done
         test -n "${'$'}base"
-        if [ -f "${'$'}base/restart.sh" ]; then bash "${'$'}base/restart.sh"; else
-          systemctl restart hiddify-panel
-        fi
+        restart_hiddify_runtime "${'$'}base"
     """.trimIndent()
 }

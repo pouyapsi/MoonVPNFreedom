@@ -230,6 +230,13 @@ ACCOUNT = (
     "عضویت از: {created}"
 )
 ACCOUNT_NO_EMAIL = "<i>ثبت نشده</i>"
+LINK_ACCOUNT_HELP = (
+    "برای اتصال امن، وارد حساب خود در سایت MoonGate شوید، در بخش «اتصال تلگرام» "
+    "یک کد بسازید و سپس این دستور را بفرستید:\n<code>/link CODE</code>"
+)
+LINK_ACCOUNT_INVALID = "کد اتصال معتبر نیست یا زمان آن تمام شده است. از سایت کد تازه بسازید."
+LINK_ACCOUNT_UNAVAILABLE = "اتصال حساب در حال حاضر در دسترس نیست. کمی بعد دوباره تلاش کنید."
+LINK_ACCOUNT_OK = "✅ این تلگرام به حساب <code>{email}</code> متصل شد."
 ORDERS_EMPTY = "هنوز سفارشی ثبت نکرده‌اید."
 ORDERS_TITLE = "<b>سفارش‌های شما</b>"
 ORDER_LINE = "{icon} {title} — {price} — {status}\n<code>{memo}</code>  ({date})"

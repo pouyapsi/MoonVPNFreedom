@@ -98,8 +98,8 @@ object StaticServerCatalogue {
             listOf("Turkey", "Istanbul", "Germany", "Finland", "Poland").any(location::contains)
         },
         providerUsdPrice = baseCents / 100.0,
-        serviceFeeUsd = (((baseCents * 130 + 99) / 100) - baseCents) / 100.0,
-        usdPrice = ((baseCents * 130 + 99) / 100) / 100.0
+        serviceFeeUsd = (((baseCents * 120 + 99) / 100) - baseCents) / 100.0,
+        usdPrice = ((baseCents * 120 + 99) / 100) / 100.0
     )
 }
 
@@ -125,7 +125,7 @@ class StoreOrderService {
                 for (index in 0 until array.length()) {
                     val json = array.getJSONObject(index)
                     val locations = json.getJSONArray("locations")
-                    add(ServerPlan(
+                    val plan = ServerPlan(
                         sku = json.getString("sku"),
                         provider = json.getString("provider"),
                         name = json.getString("name"),
@@ -142,7 +142,11 @@ class StoreOrderService {
                         providerUsdPrice = json.getDouble("provider_usd_price"),
                         serviceFeeUsd = json.getDouble("service_fee_usd"),
                         usdPrice = json.getDouble("usd_price")
-                    ))
+                    )
+                    check(StorePriceContract.acceptsServerPlan(plan)) {
+                        "The server catalogue price does not match the current service fee."
+                    }
+                    add(plan)
                 }
             }
         } finally {
@@ -150,14 +154,18 @@ class StoreOrderService {
         }
     }
 
-    suspend fun create(product: String, email: String, note: String, sku: String? = null): StoreOrder =
+    suspend fun create(product: String, email: String, note: String, sku: String? = null,
+                       domainName: String? = null): StoreOrder =
         request(
             path = "/v1/store/orders",
             body = JSONObject()
                 .put("product", product)
                 .put("email", email)
                 .put("note", note)
-                .apply { if (!sku.isNullOrBlank()) put("sku", sku) }
+                .apply {
+                    if (!sku.isNullOrBlank()) put("sku", sku)
+                    if (!domainName.isNullOrBlank()) put("domain_name", domainName)
+                }
                 .toString()
         )
 

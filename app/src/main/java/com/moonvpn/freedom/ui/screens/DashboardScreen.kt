@@ -218,7 +218,7 @@ fun DashboardScreen(
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "Order a clean non-Iranian VPS at the current provider price plus a 30% service fee, paid with GRAM (Toncoin).",
+                    text = "Order a clean non-Iranian VPS at the current provider price plus a 20% service fee, paid with GRAM (Toncoin).",
                     fontSize = 12.sp,
                     color = Color.Gray
                 )

@@ -228,7 +228,7 @@ fun InstallationPreflightScreen(navController: NavController) {
         if (PanelCatalog.activeEntries.none { it.panel == panel }) {
             installationEvents = installationEvents + InstallationTransactionEvent(
                 InstallationTransactionStage.FAILED,
-                "This panel is planned for a future update. The initial version enables Marzban, PasarGuard and 3x-ui.",
+                "This panel is planned for a future update. This testing build enables Marzban, PasarGuard, 3x-ui and Hiddify Manager.",
                 false
             )
             installationLaunchLocked = false

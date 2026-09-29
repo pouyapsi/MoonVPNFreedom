@@ -1,0 +1,104 @@
+---
+import { guideBundle, type GuideContent } from '../data/guides';
+import { localizePath, type Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+  guide: GuideContent;
+}
+
+const { locale, guide } = Astro.props;
+const bundle = guideBundle(locale);
+const related = bundle.guides
+  .filter((candidate) => candidate.slug !== guide.slug)
+  .sort((left, right) => Number(right.category === guide.category) - Number(left.category === guide.category))
+  .slice(0, 3);
+---
+
+<nav class="shell breadcrumbs" aria-label="Breadcrumb">
+  <ol>
+    <li><a href={localizePath(locale, '')}>{bundle.ui.breadcrumbHome}</a></li>
+    <li><a href={localizePath(locale, 'guides')}>{bundle.ui.breadcrumbGuides}</a></li>
+    <li aria-current="page">{guide.heading}</li>
+  </ol>
+</nav>
+
+<article>
+  <header class="page-head">
+    <div class="shell prose">
+      <h1>{guide.heading}</h1>
+      <p>{guide.lead}</p>
+      <p class="updated">{bundle.ui.updatedLabel}</p>
+    </div>
+  </header>
+
+  <div class="section section--tight">
+    <div class="shell prose">
+      {
+        guide.sections.map((section) => (
+          <section class="doc-section">
+            <h2>{section.heading}</h2>
+            <p>{section.body}</p>
+            {section.items && (
+              <ul class="ticks">
+                {section.items.map((item) => <li>{item}</li>)}
+              </ul>
+            )}
+          </section>
+        ))
+      }
+    </div>
+  </div>
+
+  <section class="section section--tight">
+    <div class="shell prose">
+      <h2>{bundle.ui.faqHeading}</h2>
+      <div class="faq">
+        {
+          guide.faq.map((item) => (
+            <details class="faq__item">
+              <summary>{item.question}</summary>
+              <p>{item.answer}</p>
+            </details>
+          ))
+        }
+      </div>
+    </div>
+  </section>
+
+  <section class="section section--tight">
+    <div class="shell">
+      <div class="note">
+        <h2>{bundle.ui.ctaTitle}</h2>
+        <p>{bundle.ui.ctaBody}</p>
+        <div class="btn-row">
+          <a class="btn btn--primary" href={localizePath(locale, 'download')}>
+            {bundle.ui.ctaDownload}
+          </a>
+          <a class="btn btn--ghost" href={localizePath(locale, 'contact')}>
+            {bundle.ui.ctaContact}
+          </a>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <aside class="section section--tight" aria-labelledby="related-guides">
+    <div class="shell">
+      <h2 id="related-guides">{bundle.ui.relatedHeading}</h2>
+      <div class="grid guide-grid">
+        {
+          related.map((item) => (
+            <article class="card guide-card">
+              <h3>{item.heading}</h3>
+              <p>{item.description}</p>
+              <a class="guide-card__link" href={localizePath(locale, `guides/${item.slug}`)}>
+                {bundle.ui.readGuide}
+              </a>
+            </article>
+          ))
+        }
+      </div>
+    </div>
+  </aside>
+</article>

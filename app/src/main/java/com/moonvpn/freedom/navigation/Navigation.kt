@@ -36,6 +36,8 @@ import com.moonvpn.freedom.feature.terminal.ServerTerminalScreen
 import com.moonvpn.freedom.feature.mirza.mirzaSetupRoute
 import com.moonvpn.freedom.feature.vpn.AutomaticVpnScreen
 import com.moonvpn.freedom.feature.vpn.SmartVpnScreen
+import com.moonvpn.freedom.feature.support.SupportChatScreen
+import com.moonvpn.freedom.feature.account.AccountDeletionScreen
 
 object Routes {
 
@@ -72,6 +74,8 @@ object Routes {
     const val PlusDashboard = "plus_dashboard"
     const val SwapManagement = "swap_management"
     const val ServerTerminal = "server_terminal"
+    const val SupportChat = "support_chat"
+    const val AccountDeletion = "account_deletion"
 }
 
 @Composable
@@ -247,6 +251,12 @@ fun Navigation(
             PlusAccessGate(navController, "ترمینال سرور") {
                 ServerTerminalScreen(navController)
             }
+        }
+        composable(Routes.SupportChat) {
+            SupportChatScreen(navController)
+        }
+        composable(Routes.AccountDeletion) {
+            AccountDeletionScreen(navController)
         }
     }
 }

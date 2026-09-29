@@ -29,6 +29,7 @@ COMMANDS = [
     ("start", "شروع"),
     ("shop", "خرید"),
     ("account", "حساب من"),
+    ("link", "اتصال حساب سایت"),
     ("ask", "پرسش از هوش مصنوعی"),
     ("help", "راهنما"),
 ]
@@ -113,6 +114,8 @@ def route_command(chat_id: int, user: Any, text: str) -> None:
         handlers.shop(chat_id)
     elif command == "/account":
         handlers.account(chat_id, user_id)
+    elif command == "/link":
+        handlers.link_account(chat_id, user, argument)
     elif command == "/ask":
         handlers.ai_ask(chat_id, user_id, argument)
     elif command == "/help":
@@ -196,6 +199,9 @@ def route_callback(update: dict[str, Any]) -> None:
     elif verb == "setemail":
         tg.answer_callback(callback_id)
         handlers.ask_email(chat_id, user_id)
+    elif verb == "linkhelp":
+        tg.answer_callback(callback_id)
+        handlers.link_account(chat_id, user, "")
     else:
         tg.answer_callback(callback_id, strings.STALE_BUTTON, alert=True)
 

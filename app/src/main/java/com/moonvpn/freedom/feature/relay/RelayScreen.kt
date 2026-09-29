@@ -23,6 +23,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -35,6 +36,8 @@ import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.provisioning.RelayTunnelService
 import com.moonvpn.freedom.ui.components.WizardBackButton
+import com.moonvpn.freedom.feature.vpn.SavedSubscriptionStore
+import java.net.URI
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -43,6 +46,7 @@ private enum class RelayWizardStep { MAIN_DNS, CONFIGURE, CHANGE_DNS, COMPLETE }
 @Composable
 fun RelayScreen(navController: NavController) {
     val main = ServerRepository.getServer()
+    val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val service = remember { RelayTunnelService() }
     val scope = rememberCoroutineScope()
@@ -51,11 +55,22 @@ fun RelayScreen(navController: NavController) {
     var relayPassword by remember { mutableStateOf(main?.relayPassword.orEmpty()) }
     var relayPasswordVisible by remember { mutableStateOf(false) }
     var relayPort by remember { mutableStateOf((main?.relayPort ?: 22).toString()) }
+    val matchingSavedSubscription = remember(main?.id, main?.domain) {
+        SavedSubscriptionStore(context).load().firstOrNull { saved ->
+            runCatching { URI(saved.source).host }.getOrNull()
+                .equals(main?.domain, ignoreCase = true)
+        }?.source.orEmpty()
+    }
+    var subscriptionUrl by remember(main?.id, matchingSavedSubscription) {
+        mutableStateOf(main?.subscriptionUrl.orEmpty().ifBlank { matchingSavedSubscription })
+    }
     var step by remember(main?.hasRelay) {
         mutableStateOf(
             // Saved Relay credentials do not prove that the tunnel and port
             // forwarding were installed. Re-run the idempotent configure step.
-            if (main?.relayReady == true) RelayWizardStep.COMPLETE
+            if (main?.relayReady == true && main.subscriptionUrl.isNotBlank()) {
+                RelayWizardStep.COMPLETE
+            }
             else if (main?.hasRelay == true) RelayWizardStep.CONFIGURE
             else RelayWizardStep.MAIN_DNS
         )
@@ -129,21 +144,48 @@ fun RelayScreen(navController: NavController) {
         OutlinedTextField(relayPort, { relayPort = it.filter(Char::isDigit) },
             label = { Text("Relay SSH port") }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            value = subscriptionUrl,
+            onValueChange = { subscriptionUrl = it.trim() },
+            label = {
+                Text(localText("لینک HTTPS ساب", "HTTPS subscription URL"))
+            },
+            supportingText = {
+                Text(localText(
+                    "برای انتقال و آزمایش پورت واقعی ساب لازم است.",
+                    "Required so the real subscription port is forwarded and verified."
+                ))
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
 
         if (running) CircularProgressIndicator()
         when (step) {
             RelayWizardStep.MAIN_DNS -> Button(
-                enabled = !running && relayFieldsValid(relayIp, relayUsername, relayPassword, relayPort),
+                enabled = !running && relayFieldsValid(
+                    relayIp, relayUsername, relayPassword, relayPort, subscriptionUrl
+                ),
                 onClick = {
                     running = true
                     status = null
                     scope.launch {
                         try {
                             val checked = service.verifyDomainBeforeSetup(
-                                main.toConnectionInfo(), main.domain, main.panelUrl
+                                main.toConnectionInfo(), main.domain, main.panelUrl,
+                                subscriptionUrl
                             )
                             status = checked.message
-                            if (checked.success) step = RelayWizardStep.CONFIGURE
+                            if (checked.success) {
+                                ServerRepository.saveCurrentToList(
+                                    main.panelName,
+                                    main.panelUrl,
+                                    main.installedInbounds,
+                                    main.name,
+                                    subscriptionUrl
+                                )
+                                step = RelayWizardStep.CONFIGURE
+                            }
                         } catch (error: Throwable) {
                             if (error is CancellationException) throw error
                             status = error.message ?: "Relay DNS verification failed."
@@ -166,7 +208,7 @@ fun RelayScreen(navController: NavController) {
                             )
                             val configured = service.configure(
                                 main.toConnectionInfo(), relay, main.domain,
-                                main.installedInbounds, main.panelUrl
+                                main.installedInbounds, main.panelUrl, subscriptionUrl
                             )
                             if (configured.success) {
                                 ServerRepository.updateRelay(
@@ -174,13 +216,11 @@ fun RelayScreen(navController: NavController) {
                                     relayPort.toIntOrNull() ?: 22,
                                     ready = false
                                 )
-                                step = RelayWizardStep.CHANGE_DNS
-                                status = localText(
-                                    "مسیر رمزگذاری‌شدهٔ ریلی و انتقال پورت‌ها با موفقیت ساخته و آزمایش شد.",
-                                    "The encrypted Relay path and port forwarding were created and verified.",
-                                    "Зашифрованный маршрут Relay и перенаправление портов созданы и проверены.",
-                                    "加密中继路径和端口转发已创建并验证。"
+                                ServerRepository.updateRelayForwardedPorts(
+                                    main.id, configured.forwardedPorts
                                 )
+                                step = RelayWizardStep.CHANGE_DNS
+                                status = configured.message
                             } else {
                                 status = configured.message
                             }
@@ -215,7 +255,8 @@ fun RelayScreen(navController: NavController) {
                                     relayIp, relayUsername, relayPassword, relayPort
                                 )
                                 val checked = service.verifyDomainAfterSwitch(
-                                    main.toConnectionInfo(), relay, main.domain, main.panelUrl
+                                    main.toConnectionInfo(), relay, main.domain, main.panelUrl,
+                                    subscriptionUrl
                                 )
                                 if (checked.success) {
                                     ServerRepository.updateRelay(
@@ -234,7 +275,7 @@ fun RelayScreen(navController: NavController) {
                                     )
                                     val repaired = service.configure(
                                         main.toConnectionInfo(), relay, main.domain,
-                                        main.installedInbounds, main.panelUrl
+                                        main.installedInbounds, main.panelUrl, subscriptionUrl
                                     )
                                     if (!repaired.success) {
                                         status = localText(
@@ -246,7 +287,7 @@ fun RelayScreen(navController: NavController) {
                                     } else {
                                         val retried = service.verifyDomainAfterSwitch(
                                             main.toConnectionInfo(), relay, main.domain,
-                                            main.panelUrl
+                                            main.panelUrl, subscriptionUrl
                                         )
                                         status = retried.message
                                         if (retried.success) {
@@ -333,8 +374,15 @@ fun RelayScreen(navController: NavController) {
     }
 }
 
-private fun relayFieldsValid(ip: String, user: String, password: String, port: String) =
+private fun relayFieldsValid(
+    ip: String,
+    user: String,
+    password: String,
+    port: String,
+    subscriptionUrl: String
+) =
     ip.isNotBlank() && user.isNotBlank() && password.isNotBlank() &&
+        subscriptionUrl.startsWith("https://", ignoreCase = true) &&
         (port.toIntOrNull()?.let { it in 1..65535 } == true)
 
 private fun relayConnection(ip: String, user: String, password: String, port: String) =

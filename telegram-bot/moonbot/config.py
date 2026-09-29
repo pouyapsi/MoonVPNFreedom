@@ -104,6 +104,11 @@ def moongate_api() -> str:
     return setting("MOONBOT_MOONGATE_API", "https://moongate.digshop.org").rstrip("/")
 
 
+def moongate_service_key() -> str:
+    """Shared secret used only for the account-linking integration endpoints."""
+    return setting("MOONBOT_MOONGATE_SERVICE_KEY")
+
+
 def moongate_credentials() -> tuple[str, str]:
     """
     The bot's own MoonGate administrator login.

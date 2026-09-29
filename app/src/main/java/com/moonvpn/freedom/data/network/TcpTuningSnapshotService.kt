@@ -1,12 +1,13 @@
 package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 
 class TcpTuningSnapshotService(
     private val inspector: TcpOptimizationInspector =
         TcpOptimizationInspector(),
     private val executor: SshCommandExecutor =
-        SshCommandExecutor()
+        SshCommandExecutor(SshConnectionPurpose.VPN_OPTIMIZATION)
 ) {
 
     suspend fun capture(

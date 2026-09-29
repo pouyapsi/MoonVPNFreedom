@@ -23,7 +23,13 @@ const other = otherLocale(locale);
 const routes = headerRoutes();
 ---
 
-<header class="site-header" id="site-header" data-nav-open="false">
+<header
+  class="site-header"
+  id="site-header"
+  data-nav-open="false"
+  data-open-label={t.common.openMenu}
+  data-close-label={t.common.closeMenu}
+>
   <div class="shell site-header__inner">
     <a class="brand" href={localizePath(locale, '')}>
       <Wordmark class="brand__mark" />
@@ -72,23 +78,23 @@ const routes = headerRoutes();
   </div>
 </header>
 
-<script
-  is:inline
-  data-open-label={t.common.openMenu}
-  data-close-label={t.common.closeMenu}
->
-  // Mobile navigation toggle. Kept inline and tiny so it costs no extra request.
+<script>
+  // This is bundled as a same-origin asset so the production CSP can keep
+  // blocking inline scripts without disabling the mobile navigation.
   (function () {
-    var script = document.currentScript;
-    var header = document.getElementById('site-header');
-    var toggle = document.getElementById('nav-toggle');
+    var headerNode = document.getElementById('site-header');
+    var toggleNode = document.getElementById('nav-toggle');
     var label = document.getElementById('nav-toggle-label');
-    if (!header || !toggle || !script) return;
+    var nav = document.getElementById('site-nav');
+    if (!(headerNode instanceof HTMLElement) || !(toggleNode instanceof HTMLButtonElement) || !nav) return;
 
-    var openLabel = script.getAttribute('data-open-label') || '';
-    var closeLabel = script.getAttribute('data-close-label') || '';
+    var header = headerNode;
+    var toggle = toggleNode;
 
-    function setOpen(open) {
+    var openLabel = header.getAttribute('data-open-label') || '';
+    var closeLabel = header.getAttribute('data-close-label') || '';
+
+    function setOpen(open: boolean) {
       header.setAttribute('data-nav-open', open ? 'true' : 'false');
       toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
       if (label) label.textContent = open ? closeLabel : openLabel;
@@ -96,6 +102,15 @@ const routes = headerRoutes();
 
     toggle.addEventListener('click', function () {
       setOpen(header.getAttribute('data-nav-open') !== 'true');
+    });
+
+    nav.addEventListener('click', function (event) {
+      if (event.target instanceof HTMLAnchorElement) setOpen(false);
+    });
+
+    document.addEventListener('click', function (event) {
+      if (header.getAttribute('data-nav-open') !== 'true') return;
+      if (event.target instanceof Node && !header.contains(event.target)) setOpen(false);
     });
 
     document.addEventListener('keydown', function (event) {

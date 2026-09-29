@@ -28,9 +28,11 @@ export const ROUTES: RouteDef[] = [
   { slug: 'buy', navKey: 'buy', inHeader: true, footerGroup: 'product' },
   { slug: 'account', navKey: 'account', inHeader: true, footerGroup: 'product' },
   { slug: 'docs', navKey: 'docs', inHeader: true, footerGroup: 'support' },
+  { slug: 'guides', navKey: 'guides', inHeader: true, footerGroup: 'support' },
   { slug: 'status', navKey: 'status', inHeader: false, footerGroup: 'support' },
   { slug: 'contact', navKey: 'contact', inHeader: false, footerGroup: 'support' },
   { slug: 'privacy', navKey: 'privacy', inHeader: false, footerGroup: 'legal' },
+  { slug: 'delete-account', navKey: 'deleteAccount', inHeader: false, footerGroup: 'legal' },
   { slug: 'terms', navKey: 'terms', inHeader: false, footerGroup: 'legal' },
   // Reachable by direct link only: the panel is useless without an admin session,
   // so it is kept out of navigation, the footer and the sitemap.

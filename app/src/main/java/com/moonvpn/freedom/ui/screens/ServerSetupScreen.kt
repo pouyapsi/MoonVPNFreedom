@@ -168,13 +168,12 @@ fun ServerSetupScreen(navController: NavController) {
             buildList {
                 val chatId = marzbanTelegramChatId.trim()
                 val token = marzbanTelegramBotToken.trim()
-                if (chatId.isNotBlank() || token.isNotBlank()) {
-                    if (!chatId.matches(Regex("^-?[0-9]+$"))) {
-                        add("Telegram Chat ID must be numeric.")
-                    }
-                    if (!token.matches(Regex("^[0-9]+:[A-Za-z0-9_-]{20,}$"))) {
-                        add("Enter a valid Telegram Bot Token, or leave both Telegram fields empty.")
-                    }
+                if (chatId.isNotBlank() && !chatId.matches(Regex("^-?[0-9]+$"))) {
+                    add("Telegram Chat ID must be numeric.")
+                }
+                if (token.isNotBlank() &&
+                    !token.matches(Regex("^[0-9]+:[A-Za-z0-9_-]{20,}$"))) {
+                    add("Enter a valid Telegram Bot Token or leave it empty.")
                 }
             }
         } else emptyList()

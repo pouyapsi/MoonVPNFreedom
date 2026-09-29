@@ -12,11 +12,12 @@ object SshSessionFactory {
         port: Int,
         timeoutMillis: Int,
         serverAliveIntervalMillis: Int = 5_000,
-        serverAliveCountMax: Int = 6
+        serverAliveCountMax: Int = 6,
+        purpose: SshConnectionPurpose = SshConnectionPurpose.SERVER_MANAGEMENT
     ): Session {
         var lastError: Throwable? = null
 
-        COMPATIBILITY_PROFILES.forEach { profile ->
+        SshCompatibilityProfiles.forPurpose(purpose).forEach { profile ->
             val jsch = JSch()
             val session = jsch.getSession(username, host.trim(), port)
             try {
@@ -24,13 +25,17 @@ object SshSessionFactory {
                 SshHostKeyPolicy.configure(jsch, session, host, port)
                 session.setConfig("PreferredAuthentications", "password,keyboard-interactive")
                 session.setConfig("PubkeyAuthentication", "no")
-                session.setConfig("CheckCiphers", "aes128-ctr,aes192-ctr,aes256-ctr")
-                session.setConfig("server_host_key", profile.serverHostKeys)
-                session.setConfig("kex", profile.keyExchange)
-                session.setConfig("cipher.s2c", profile.ciphers)
-                session.setConfig("cipher.c2s", profile.ciphers)
-                session.setConfig("mac.s2c", profile.macs)
-                session.setConfig("mac.c2s", profile.macs)
+                profile.serverHostKeys?.let { session.setConfig("server_host_key", it) }
+                profile.keyExchange?.let { session.setConfig("kex", it) }
+                profile.ciphers?.let {
+                    session.setConfig("CheckCiphers", it)
+                    session.setConfig("cipher.s2c", it)
+                    session.setConfig("cipher.c2s", it)
+                }
+                profile.macs?.let {
+                    session.setConfig("mac.s2c", it)
+                    session.setConfig("mac.c2s", it)
+                }
                 session.timeout = timeoutMillis
                 session.serverAliveInterval = serverAliveIntervalMillis
                 session.serverAliveCountMax = serverAliveCountMax
@@ -49,28 +54,4 @@ object SshSessionFactory {
 
         throw lastError ?: IllegalStateException("SSH connection failed.")
     }
-
-    private data class CompatibilityProfile(
-        val serverHostKeys: String,
-        val keyExchange: String,
-        val ciphers: String,
-        val macs: String
-    )
-
-    private val COMPATIBILITY_PROFILES = listOf(
-        CompatibilityProfile(
-            serverHostKeys = "rsa-sha2-512,rsa-sha2-256",
-            keyExchange = "diffie-hellman-group14-sha256,diffie-hellman-group16-sha512," +
-                "diffie-hellman-group18-sha512,diffie-hellman-group-exchange-sha256",
-            ciphers = "aes128-ctr,aes192-ctr,aes256-ctr",
-            macs = "hmac-sha2-256,hmac-sha2-512"
-        ),
-        CompatibilityProfile(
-            serverHostKeys = "ssh-ed25519,rsa-sha2-512,rsa-sha2-256",
-            keyExchange = "diffie-hellman-group-exchange-sha256,diffie-hellman-group14-sha256," +
-                "diffie-hellman-group16-sha512,diffie-hellman-group18-sha512",
-            ciphers = "aes128-ctr,aes192-ctr,aes256-ctr",
-            macs = "hmac-sha2-256,hmac-sha2-512"
-        )
-    )
 }

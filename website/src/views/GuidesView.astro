@@ -1,0 +1,64 @@
+---
+import { guideBundle } from '../data/guides';
+import { localizePath, type Locale } from '../i18n/locales';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const bundle = guideBundle(locale);
+const panelGuides = bundle.guides.filter((guide) => guide.category === 'panel');
+const serviceGuides = bundle.guides.filter((guide) => guide.category === 'service');
+---
+
+<section class="page-head">
+  <div class="shell prose">
+    <h1>{bundle.ui.heading}</h1>
+    <p>{bundle.ui.lead}</p>
+  </div>
+</section>
+
+<section class="section section--tight">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{bundle.ui.panelsHeading}</h2>
+      <p>{bundle.ui.panelsLead}</p>
+    </div>
+    <div class="grid guide-grid">
+      {
+        panelGuides.map((guide) => (
+          <article class="card guide-card">
+            <h3>{guide.heading}</h3>
+            <p>{guide.description}</p>
+            <a class="guide-card__link" href={localizePath(locale, `guides/${guide.slug}`)}>
+              {bundle.ui.readGuide}
+            </a>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{bundle.ui.servicesHeading}</h2>
+      <p>{bundle.ui.servicesLead}</p>
+    </div>
+    <div class="grid guide-grid">
+      {
+        serviceGuides.map((guide) => (
+          <article class="card guide-card">
+            <h3>{guide.heading}</h3>
+            <p>{guide.description}</p>
+            <a class="guide-card__link" href={localizePath(locale, `guides/${guide.slug}`)}>
+              {bundle.ui.readGuide}
+            </a>
+          </article>
+        ))
+      }
+    </div>
+  </div>
+</section>

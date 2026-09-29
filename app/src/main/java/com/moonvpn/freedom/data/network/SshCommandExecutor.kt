@@ -4,6 +4,7 @@ import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.Session
 import com.moonvpn.freedom.data.ssh.SshSessionPool
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 import java.io.ByteArrayOutputStream
 import java.io.ByteArrayInputStream
 import java.nio.charset.StandardCharsets
@@ -14,7 +15,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-class SshCommandExecutor {
+class SshCommandExecutor(
+    private val purpose: SshConnectionPurpose = SshConnectionPurpose.SERVER_MANAGEMENT
+) {
 
     suspend fun execute(
         server: ServerConnectionInfo,
@@ -57,7 +60,8 @@ class SshCommandExecutor {
                     password = server.password,
                     host = server.host,
                     port = server.port,
-                    timeoutMillis = CONNECTION_TIMEOUT_MILLIS
+                    timeoutMillis = CONNECTION_TIMEOUT_MILLIS,
+                    purpose = purpose
                 )
 
                 channel = (session.openChannel("exec") as ChannelExec).apply {
@@ -162,8 +166,9 @@ class SshCommandExecutor {
                 raw.contains("Connection reset", ignoreCase = true) ->
                 "The SSH port did not answer in time. Check the server address, port, firewall and mobile network."
             raw.contains("EC AlgorithmParameters", ignoreCase = true) ||
+                raw.contains("Algorithm negotiation fail", ignoreCase = true) ||
                 raw.contains("NoSuchAlgorithmException", ignoreCase = true) ->
-                "The server offered an SSH algorithm that this Android runtime could not use. Retry with RSA-compatible SSH, or update the server SSH host keys."
+                "The server and this device could not agree on a secure SSH algorithm. Update the app or the server SSH configuration."
             raw.contains("Connection refused", ignoreCase = true) ->
                 "The server refused the SSH connection. Confirm that SSH is running on this port."
             raw.isNotBlank() -> raw

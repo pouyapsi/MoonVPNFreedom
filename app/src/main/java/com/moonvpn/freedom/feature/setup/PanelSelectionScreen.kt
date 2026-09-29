@@ -64,10 +64,10 @@ fun PanelSelectionScreen(navController: NavController) {
             style = MaterialTheme.typography.headlineSmall
         )
         Text(localText(
-            "در نسخه اولیه ۳ پنل فعال است: مرزبان، پاسارگارد و 3x-ui. پنل‌های بیشتر در آپدیت‌های بعدی اضافه می‌شوند.",
-            "The initial version enables 3 panels: Marzban, PasarGuard and 3x-ui. More panels will be added in future updates.",
-            "В первой версии доступны 3 панели: Marzban, PasarGuard и 3x-ui. Другие панели появятся в следующих обновлениях.",
-            "初始版本支持 3 个面板：Marzban、PasarGuard 和 3x-ui。其他面板将在后续更新中加入。"
+            "چهار پنل فعال است: مرزبان، پاسارگارد، 3x-ui و نسخه آزمایشی Hiddify Manager.",
+            "Four panels are enabled: Marzban, PasarGuard, 3x-ui, and the Hiddify Manager testing release.",
+            "Доступны четыре панели: Marzban, PasarGuard, 3x-ui и тестовая версия Hiddify Manager.",
+            "现已启用四个面板：Marzban、PasarGuard、3x-ui 和 Hiddify Manager 测试版。"
         ))
         Text(localText(
             "رتبه‌بندی پیشنهادی: 3x-ui ★★★★★، پاسارگارد ★★★★، مرزبان ★★★.",
@@ -144,6 +144,12 @@ private fun panelRecommendation(panel: PanelType): String = when (panel) {
         "Simpler option and the free-path panel",
         "Более простой вариант для бесплатного режима",
         "更简单，适合免费路径"
+    )
+    PanelType.HIDDIFY -> localText(
+        "نسخه آزمایشی؛ فقط روی سرور تمیز Ubuntu 22.04",
+        "Testing release; use only a clean Ubuntu 22.04 server",
+        "Тестовая версия; только чистый сервер Ubuntu 22.04",
+        "测试版本；仅使用全新 Ubuntu 22.04 服务器"
     )
     else -> ""
 }

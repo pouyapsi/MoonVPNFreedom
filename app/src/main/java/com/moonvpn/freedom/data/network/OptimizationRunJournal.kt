@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 import android.util.Base64
 import org.json.JSONObject
 
@@ -27,6 +28,7 @@ value=json.loads(base64.b64decode(sys.argv[1]))
 p.write_text('\n'.join(lines+[json.dumps(value)])+'\n')
 p.chmod(0o600)
 """.trimIndent() + "\nMOON_OPT_LOG\n"
-        return SshCommandExecutor().executeDetailedAsRoot(server, command).success
+        return SshCommandExecutor(SshConnectionPurpose.VPN_OPTIMIZATION)
+            .executeDetailedAsRoot(server, command).success
     }
 }

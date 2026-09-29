@@ -27,8 +27,8 @@ internal fun TelegramBackupFields(
     )
     Text(
         localText(
-            "اگر هر دو مقدار را وارد کنید، پنل می‌تواند فایل‌های بکاپ را به این Chat ID ارسال کند. توکن مانند رمز به‌صورت رمزگذاری‌شده روی گوشی ذخیره می‌شود.",
-            "When both values are provided, the panel can send backup files to this Chat ID. The token is encrypted on this device.",
+            "هر دو گزینه اختیاری‌اند و ذخیره سرور به آن‌ها وابسته نیست. فقط اگر هر دو مقدار را وارد کنید، ارسال بکاپ تلگرام فعال می‌شود. توکن به‌صورت رمزگذاری‌شده روی گوشی ذخیره می‌شود.",
+            "Both fields are optional and never block saving the server. Telegram backups are enabled only when both are provided. The token is encrypted on this device.",
             "Если указаны оба значения, панель сможет отправлять резервные копии в этот Chat ID. Токен хранится на устройстве в зашифрованном виде.",
             "同时提供这两个值后，面板即可将备份文件发送到此 Chat ID。令牌会加密保存在本设备上。"
         ),
@@ -44,7 +44,7 @@ internal fun TelegramBackupFields(
     SetupField(
         token,
         onTokenChange,
-        "Backup Bot Token",
+        "Backup Bot Token (optional)",
         "Example: 123456789:AAExampleToken",
         password = true
     )

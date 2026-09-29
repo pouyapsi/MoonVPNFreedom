@@ -61,13 +61,12 @@ object XrayTuningPlanner {
             XrayTransportInspector.route(it.candidate, server, it.observedExitIp)
         }
     ): AutomaticConfigResult? {
-        val measured = ranked.filter { it.benchmark != null && it.score != null }
-        val best = measured.firstOrNull() ?: return null
-        if (routeOf(best) != VpnRouteKind.RELAY) return best
-        val direct = measured.firstOrNull {
-            routeOf(it) == VpnRouteKind.DIRECT
-        }
-        return if (direct != null && direct.score!! >= best.score!! - tolerancePoints) direct else best
+        return VpnRouteSelectionPolicy.select(
+            ranked = ranked,
+            server = server,
+            tolerancePoints = tolerancePoints,
+            routeOf = routeOf
+        )
     }
 
     private fun hash(value: String): String = MessageDigest.getInstance("SHA-256")

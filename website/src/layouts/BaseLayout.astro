@@ -26,11 +26,26 @@ interface Props {
   slug: string;
   title: string;
   description: string;
+  /** Optional supplemental phrases; existing title and description stay intact. */
+  keywords?: string;
   /** Set on /404 so crawlers do not index it. */
   noindex?: boolean;
+  /** Article pages use article Open Graph semantics; all other pages are websites. */
+  ogType?: 'website' | 'article';
+  /** Schema.org JSON-LD objects that describe this page. */
+  structuredData?: Record<string, unknown>[];
 }
 
-const { locale, slug, title, description, noindex = false } = Astro.props;
+const {
+  locale,
+  slug,
+  title,
+  description,
+  keywords = '',
+  noindex = false,
+  ogType = 'website',
+  structuredData = [],
+} = Astro.props;
 const t = dictionary(locale);
 
 const origin = Astro.site?.origin ?? SITE_ORIGIN;
@@ -53,6 +68,7 @@ const documentTitle = title.includes(t.meta.titleSuffix)
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{documentTitle}</title>
     <meta name="description" content={description} />
+    {keywords && <meta name="keywords" content={keywords} />}
     <meta name="color-scheme" content="light" />
     <meta name="theme-color" content="#ffffff" />
     <link rel="canonical" href={canonical} />
@@ -66,7 +82,12 @@ const documentTitle = title.includes(t.meta.titleSuffix)
       hreflang="x-default"
       href={new URL(localizePath('fa', slug), origin).href}
     />
-    {noindex && <meta name="robots" content="noindex, follow" />}
+    <meta
+      name="robots"
+      content={noindex
+        ? 'noindex, follow'
+        : 'index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1'}
+    />
 
     <link rel="icon" href="/app-icon.webp" type="image/webp" />
     <link rel="apple-touch-icon" href="/app-icon.png" />
@@ -78,13 +99,25 @@ const documentTitle = title.includes(t.meta.titleSuffix)
       crossorigin
     />
 
-    <meta property="og:type" content="website" />
+    <meta property="og:type" content={ogType} />
     <meta property="og:site_name" content={t.common.brand} />
     <meta property="og:title" content={documentTitle} />
     <meta property="og:description" content={description} />
     <meta property="og:url" content={canonical} />
     <meta property="og:locale" content={locale === 'fa' ? 'fa_IR' : 'en_US'} />
+    <meta property="og:locale:alternate" content={locale === 'fa' ? 'en_US' : 'fa_IR'} />
     <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content={documentTitle} />
+    <meta name="twitter:description" content={description} />
+    {
+      structuredData.map((entry) => (
+        <script
+          is:inline
+          type="application/ld+json"
+          set:html={JSON.stringify(entry).replace(/</g, '\\u003c')}
+        />
+      ))
+    }
   </head>
 
   <body>

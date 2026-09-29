@@ -235,6 +235,61 @@ test.describe('admin', () => {
     await expect(page.locator('#admin-auth')).toBeHidden();
     await expect(page.locator('#stat-grid .stat')).toHaveCount(11);
   });
+
+  test('loads a paged user list with account details', async ({ page }) => {
+    await page.route('**/v1/auth/login', (route) =>
+      route.fulfill({ status: 200, json: { ...AUTH, role: 'admin', plus_tenure_days: 10000 } }),
+    );
+    await page.route('**/v1/admin/stats', (route) =>
+      route.fulfill({
+        status: 200,
+        json: {
+          users_total: 1,
+          users_verified: 1,
+          users_disabled: 0,
+          plus_active: 1,
+          orders_total: 2,
+          orders_pending: 0,
+          orders_awaiting_review: 0,
+          orders_paid: 2,
+          revenue_usd: 10,
+          servers_total: 1,
+          release_version: '1.2.0',
+        },
+      }),
+    );
+    await page.route('**/v1/admin/users?**', (route) =>
+      route.fulfill({
+        status: 200,
+        json: [{
+          id: 'user-1',
+          email: 'person@example.com',
+          username: 'person',
+          role: 'user',
+          plan: 'plus',
+          verified: true,
+          disabled: false,
+          created_at: '2026-01-01T00:00:00+00:00',
+          last_login_at: '2026-09-01T00:00:00+00:00',
+          plus_expires_at: '2026-10-01T00:00:00+00:00',
+          plus_tenure_days: 30,
+          orders: 2,
+          must_change_password: false,
+        }],
+      }),
+    );
+
+    await page.goto('/en/admin');
+    await page.locator('#admin-identifier').fill('owner@example.com');
+    await page.locator('#admin-password').fill('correct-horse-battery');
+    await page.locator('#admin-submit').click();
+    await page.locator('#tab-users').click();
+
+    await expect(page.locator('#users-body tr')).toHaveCount(1);
+    await expect(page.locator('#users-body')).toContainText('person@example.com');
+    await expect(page.locator('#users-body')).toContainText('User');
+    await expect(page.locator('#users-range')).toContainText('1');
+  });
 });
 
 test.describe('download', () => {

@@ -3,10 +3,46 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import HomeView from '../views/HomeView.astro';
 import { dictionary } from '../i18n';
+import { SITE_ORIGIN, SUPPORT_EMAIL } from '../data/site';
+import { HOME_KEYWORDS_FA_TEXT } from '../data/seo-keywords';
 
 const t = dictionary('fa');
+const structuredData = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name: 'MoonGate',
+    url: SITE_ORIGIN,
+    inLanguage: ['fa-IR', 'en'],
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'Organization',
+    name: 'MoonGate',
+    url: SITE_ORIGIN,
+    email: SUPPORT_EMAIL,
+    logo: `${SITE_ORIGIN}/app-icon.png`,
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'SoftwareApplication',
+    name: 'MoonGate',
+    operatingSystem: 'Android 6.0 and later',
+    applicationCategory: 'UtilitiesApplication',
+    url: SITE_ORIGIN,
+    downloadUrl: `${SITE_ORIGIN}/download`,
+    description: t.home.description,
+  },
+];
 ---
 
-<BaseLayout locale="fa" slug="" title={t.home.title} description={t.home.description}>
+<BaseLayout
+  locale="fa"
+  slug=""
+  title={t.home.title}
+  description={t.home.description}
+  keywords={HOME_KEYWORDS_FA_TEXT}
+  structuredData={structuredData}
+>
   <HomeView locale="fa" />
 </BaseLayout>

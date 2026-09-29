@@ -1,10 +1,11 @@
 package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 
 class SshNetworkProbe(
     private val sshExecutor: SshCommandExecutor =
-        SshCommandExecutor(),
+        SshCommandExecutor(SshConnectionPurpose.VPN_OPTIMIZATION),
     private val parser: SshProbeOutputParser =
         SshProbeOutputParser()
 ) {

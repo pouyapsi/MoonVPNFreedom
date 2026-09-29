@@ -10,9 +10,11 @@ import java.net.Inet4Address
 import java.net.InetAddress
 
 /** Selects an inbound method, tunes the winner, and optionally performs measured server tuning. */
-class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo) {
+class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo? = null) {
     private val appContext = context.applicationContext
-    private val expectedIps = setOf(server.ip, server.relayIp).filter(String::isNotBlank).toSet()
+    private val expectedIps = server?.let {
+        setOf(it.ip, it.relayIp).filter(String::isNotBlank).toSet()
+    }.orEmpty()
 
     suspend fun run(
         candidates: List<XrayCandidate>,
@@ -23,9 +25,14 @@ class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo)
     ): AutomaticConfigReport = withContext(Dispatchers.IO) {
         check(LicenseRepository.isPlus()) { "Plus is required for automatic configuration optimization." }
         require(candidates.isNotEmpty()) { "No usable configurations were imported." }
+        require(!mode.changesServer || server != null) {
+            "Server details are required only when server optimization is requested."
+        }
         InternalVpnController.stop(appContext)
         runCatching { InternalVpnController.awaitIdle() }
-        val serverTuner = if (mode.changesServer) AutomaticServerPathTuner(appContext, server) else null
+        val serverTuner = if (mode.changesServer) {
+            AutomaticServerPathTuner(appContext, requireNotNull(server))
+        } else null
         serverTuner?.prepareSessions(progress)
         val benchmarkIps = InetAddress.getAllByName("speed.cloudflare.com")
             .filterIsInstance<Inet4Address>().mapNotNull(InetAddress::getHostAddress).distinct()
@@ -38,20 +45,27 @@ class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo)
         val latency = XrayAutoLatencyTester(expectedIps, appContext.cacheDir)
             .test(preparedCandidates, rounds = 3)
         // Ping orders candidates; the TUN benchmark determines availability.
-        val methodFinalists = XrayTuningPlanner.methodFinalists(
-            latency, server, limit = latency.size
-        ).prioritize { it.candidate.id == preferredCandidateId }
+        val orderedFinalists = (server?.let {
+            XrayTuningPlanner.methodFinalists(latency, it, limit = latency.size)
+        } ?: latency.distinctBy {
+            runCatching { XrayTransportInspector.inspect(it.candidate).signature }
+                .getOrDefault(it.candidate.id)
+        }).prioritize { it.candidate.id == preferredCandidateId }
+        val methodFinalists = server?.let {
+            VpnRouteTrialPlanner.coverAvailableRoutes(orderedFinalists, it, METHOD_TRIAL_LIMIT)
+        } ?: orderedFinalists.take(METHOD_TRIAL_LIMIT)
         check(methodFinalists.isNotEmpty()) { "No inbound method was available for the VPN benchmark." }
 
         val methodResults = benchmarkCandidates(methodFinalists, VpnBenchmarkPlan.SCREEN,
-            "Inbound method", progress, maxSuccessful = 3)
+            "Inbound method", progress, maxSuccessful = METHOD_TRIAL_LIMIT)
         val rankedMethods = AutomaticConfigRanker.rank(methodResults)
-        val methodWinner = XrayTuningPlanner.preferDirect(rankedMethods, server)
+        val methodWinner = (server?.let { XrayTuningPlanner.preferDirect(rankedMethods, it) }
+            ?: rankedMethods.firstOrNull { it.benchmark != null })
             ?: error(benchmarkFailure(methodResults))
 
         val descriptor = XrayTransportInspector.inspect(methodWinner.candidate)
         progress("Tuning ${descriptor.signature}: MTU, MUX and keep-alive…")
-        val variants = XrayTuningPlanner.tuningVariants(methodWinner.candidate)
+        val variants = PanelClientTuningPolicy.tuningVariants(server, methodWinner.candidate)
             .prioritize { it.tuning.id == preferredTuningId }
         val variantEvidence = variants.map { variant ->
             methodWinner.latencyEvidence.copy(candidate = variant)
@@ -69,7 +83,9 @@ class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo)
             .confirm(tuningResults, progress)
         val confirmed = confirmation.result
 
-        val route = XrayTransportInspector.route(confirmed.candidate, server, confirmed.observedExitIp)
+        val route = server?.let {
+            XrayTransportInspector.route(confirmed.candidate, it, confirmed.observedExitIp)
+        } ?: VpnRouteKind.UNKNOWN
         if (serverTuner != null) {
             progress("VPN connected. Applying measured server optimization…")
         } else {
@@ -133,6 +149,10 @@ class AutomaticConfigOptimizer(context: Context, private val server: ServerInfo)
     private fun <T> List<T>.prioritize(preferred: (T) -> Boolean): List<T> {
         val (remembered, remaining) = partition(preferred)
         return remembered + remaining
+    }
+
+    private companion object {
+        const val METHOD_TRIAL_LIMIT = 3
     }
 
 }

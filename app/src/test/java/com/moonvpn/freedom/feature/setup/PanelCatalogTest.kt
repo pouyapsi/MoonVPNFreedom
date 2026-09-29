@@ -16,11 +16,11 @@ class PanelCatalogTest {
     }
 
     @Test
-    fun initialReleaseOffersOnlyThreePanelsAndDefersHiddify() {
+    fun testingReleaseOffersHiddifyAndDefersUnfinishedPanels() {
         assertEquals(
-            setOf(PanelType.MARZBAN, PanelType.PASARGUARD, PanelType.THREE_X_UI),
+            setOf(PanelType.MARZBAN, PanelType.PASARGUARD, PanelType.THREE_X_UI, PanelType.HIDDIFY),
             PanelCatalog.activeEntries.map { it.panel }.toSet()
         )
-        assertTrue(PanelCatalog.futureEntries.any { it.panel == PanelType.HIDDIFY })
+        assertTrue(PanelCatalog.futureEntries.none { it.panel == PanelType.HIDDIFY })
     }
 }

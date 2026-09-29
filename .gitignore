@@ -7,3 +7,7 @@ local.properties
 /captures/
 .externalNativeBuild/
 .cxx/
+.deploy/
+**/__pycache__/
+*.py[cod]
+website/node_modules/

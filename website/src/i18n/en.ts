@@ -16,7 +16,7 @@ export const en: Dictionary = {
   },
   common: {
     brand: 'MoonGate',
-    tagline: 'Step-by-step server and panel management',
+    tagline: 'Build and manage a VPN panel, step by step',
     skipToContent: 'Skip to main content',
     openMenu: 'Open menu',
     closeMenu: 'Close menu',
@@ -50,31 +50,33 @@ export const en: Dictionary = {
     buy: 'Buy Plus',
     admin: 'Admin',
     docs: 'Docs & FAQ',
+    guides: 'Simple VPN guides',
     status: 'Service status',
     privacy: 'Privacy',
     terms: 'Terms',
     contact: 'Contact & support',
+    deleteAccount: 'Request account deletion',
   },
   home: {
-    title: 'MoonGate — step-by-step server and panel management',
+    title: 'Build a VPN panel and personal configurations — MoonGate',
     description:
-      'MoonGate is an Android application for server management: store VPS details encrypted, check SSH connectivity, install supported panels and verify their delivery, resume interrupted operations, manage backups and Swap, and review configurations.',
-    heroTitleLine1: 'Your servers.',
-    heroTitleLine2: 'Your gateway.',
+      'Use MoonGate to set up a VPN panel on your own server, create configurations and subscription links, and test the connection with beginner-friendly guidance.',
+    heroTitleLine1: 'Build your own VPN panel',
+    heroTitleLine2: 'even if you are a beginner',
     heroLead:
-      'MoonGate turns the repetitive, risky parts of server setup into a step-by-step path: store VPS details encrypted, check SSH connectivity, install a supported panel and verify its delivery, and resume an interrupted operation from the exact step it stopped at.',
-    heroCta: 'Get the app',
-    heroSecondaryCta: 'See the features',
+      'Already have an online server? Enter its address and credentials, choose a supported panel, and follow the steps. MoonGate checks access, installs the panel, and verifies the subscription link you can use on your phone.',
+    heroCta: 'Download and start',
+    heroSecondaryCta: 'See how it works',
     heroGraphicLabel: 'Abstract MoonGate gateway and network illustration',
-    panelsLabel: 'Supported panels',
-    valueTitle: 'What MoonGate does',
+    panelsLabel: 'Panels the app can install and manage',
+    valueTitle: 'Three terms to understand first',
     valueLead:
-      'Every operation is divided into explicit steps, and the result of each step is shown before the next one begins.',
-    workflowsTitle: 'Workflows',
-    workflowsLead: 'The operations the application performs step by step.',
-    safetyTitle: 'Resume instead of starting over',
+      'You do not need to be a network specialist to build a personal VPN; start by understanding the server, panel, and configuration.',
+    workflowsTitle: 'What happens between buying a server and connecting a phone?',
+    workflowsLead: 'The usual path for someone creating a personal VPN panel and configuration.',
+    safetyTitle: 'If the connection drops, you do not start over',
     safetyLead:
-      'A mobile connection can drop in the middle of a long installation. MoonGate stores the state of each step so the operation continues from that point and work that already succeeded is not repeated.',
+      'Installing a panel can take several minutes. MoonGate remembers completed steps so work can continue from the same point when your connection returns.',
     safetyPoints: [
       'The state of each step is stored so an interrupted operation can be continued.',
       'Steps are written so that repeating them does not destroy a healthy result.',
@@ -89,94 +91,94 @@ export const en: Dictionary = {
     statusLead: 'Check the live service status or contact support.',
     valueCards: [
       {
-        title: 'Step-by-step setup',
-        body: 'Each step first checks its own prerequisites and shows the result; re-running a step does not break a healthy state.',
+        title: 'What is a server or VPS?',
+        body: 'It is an internet-connected computer rented by the month. Your VPN panel and connection run on it, under your control.',
       },
       {
-        title: 'Encrypted server details',
-        body: 'Server connection details are encrypted before storage, and no stored password or token is ever displayed on the web.',
+        title: 'What is a VPN panel?',
+        body: 'It is the management screen on your server. You create users, set data and expiry limits, and obtain connection links from it.',
       },
       {
-        title: 'Verified delivery',
-        body: 'After installation, panel reachability and the created inbounds and hosts are checked through the panel’s own API.',
+        title: 'What are a config and subscription?',
+        body: 'A config contains the VPN connection details. A subscription URL adds one or more configs to a VPN app and keeps them updated.',
       },
     ],
     workflows: [
       {
-        title: 'Save and check a server',
-        body: 'Store VPS details and verify SSH connectivity and access level before anything is changed.',
+        title: '1. Get a server',
+        body: 'Rent a Linux VPS. The provider gives you its IP address, username, password, and login port.',
       },
       {
-        title: 'Install a panel',
-        body: 'Install one of the supported panels and have your selected inbounds created on the ports you specified.',
+        title: '2. Add it to MoonGate',
+        body: 'Enter the login details. Before installation, the app verifies the connection and required access.',
       },
       {
-        title: 'Backup and restore',
-        body: 'Take a backup before sensitive work and restore a healthy state when you need to.',
+        title: '3. Choose and install a panel',
+        body: 'Choose Marzban, 3x-ui, PasarGuard, or another supported panel. The app runs the steps and shows each result.',
       },
       {
-        title: 'Manage Swap',
-        body: 'Add, verify and tune Swap without overwriting the server’s other settings.',
+        title: '4. Create a user and config',
+        body: 'After installation, create an account and choose its data limit, duration, and connection method.',
       },
       {
-        title: 'Review configuration',
-        body: 'Review the existing configuration and active listeners so anything missing or incorrect becomes visible.',
+        title: '5. Get the link and connect',
+        body: 'Import the subscription URL into the built-in VPN or a compatible app, then test the available route.',
       },
       {
-        title: 'Organize Main and Relay',
-        body: 'Classify servers as Main or Relay and keep each connection path clearly defined.',
+        title: '6. Back up and maintain it',
+        body: 'Back up users and settings so they can be restored after changing a server or phone.',
       },
     ],
   },
   features: {
     title: 'MoonGate features',
     description:
-      'Saved servers, encrypted stored credentials, step-by-step installation, resumable steps, backup tools, Swap management, configuration review, Main/Relay organization, and delivery verification.',
-    heading: 'Features',
+      'MoonGate features for building a VPN panel, creating configurations and subscription links, managing servers, backing up data, resuming interrupted work, and checking a real connection.',
+    heading: 'What MoonGate does for you',
     lead:
-      'The list below is what the application actually does. Anything not implemented is not listed here.',
-    panelsHeading: 'Supported panels',
+      'This page explains each feature in plain language. The app cannot promise permanent access or speed because results depend on your server and network.',
+    panelsHeading: 'Panels you can install',
     panelsLead:
-      'The application supports installing and verifying delivery for these panels. The Free plan covers Marzban only.',
-    inboundsHeading: 'Inbound models',
+      'A panel is the tool used to manage users and create connection links. The app can install and verify the following panels; the Free plan covers Marzban only.',
+    inboundsHeading: 'Connection methods you can create',
     inboundsLead:
-      'Models the application can create. Selecting models in the app is a Plus feature, and support for each model depends on the panel you choose.',
+      'The technical name is an inbound. It defines how a phone connects to the server. The app can create and test compatible methods; selecting them is a Plus feature.',
     items: [
       {
         title: 'Saved servers',
-        body: 'Keep several servers with a display name, host and panel type. Main and Relay servers are listed separately, but the link between them is preserved.',
+        body: 'Keep several VPS entries under names you recognize, so you do not need to re-enter the IP address and login details for every task.',
       },
       {
         title: 'Encrypted credentials',
-        body: 'Connection details are encrypted before storage. No stored password or token is displayed on the web, and releasing full details requires the Plus plan.',
+        body: 'The server IP, username, and password are encrypted before local storage. Server passwords and tokens are not displayed on public website pages.',
       },
       {
         title: 'Step-by-step installation',
-        body: 'A panel installation is divided into explicit steps; each one checks its prerequisites and shows the real server output.',
+        body: 'The app divides installation into short steps, checks requirements before each one, and presents a result you can understand.',
       },
       {
         title: 'Resumable steps',
-        body: 'If the connection drops or a step stays incomplete, the application continues from that point and reconciles the stored state with the real server state before verifying.',
+        body: 'If the internet drops, successful work is not repeated. The app checks the real server state and continues from the incomplete step.',
       },
       {
         title: 'Backup tools',
-        body: 'A backup is taken before sensitive changes, and it can be restored if an integrity check fails.',
+        body: 'Keep a copy of users and settings before an important change, so the previous state can be restored if something fails.',
       },
       {
-        title: 'Swap management',
-        body: 'Add, verify and tune Swap with an optimal value written to a dedicated sysctl file; the previous value is kept so it can be restored.',
+        title: 'Help for low-memory servers',
+        body: 'Swap uses some disk space when RAM is low. The app checks and configures it without rewriting unrelated server settings.',
       },
       {
-        title: 'Configuration review',
-        body: 'The existing configuration and active listeners are inspected so you can see what was created and what is missing.',
+        title: 'Config and port checks',
+        body: 'The app verifies that the connection method exists and its server port is active instead of trusting an installation-complete message alone.',
       },
       {
-        title: 'Main and Relay organization',
-        body: 'Each server is marked Main or Relay, and where needed a direct-connection domain is kept alongside the panel’s primary domain.',
+        title: 'Primary and relay servers',
+        body: 'Main is the primary server. Relay is an optional middle server that can sometimes provide a better route; the app keeps their roles separate.',
       },
       {
         title: 'Delivery verification',
-        body: 'Finishing the install is not finishing the job; the application checks through the panel API that real inbounds, hosts and links exist.',
+        body: 'After installation, the app checks that the panel opens, a connection method was created, and a real user link can be retrieved.',
       },
     ],
   },
@@ -219,10 +221,10 @@ export const en: Dictionary = {
     description:
       'Compare the MoonGate Free and Plus plans: server count, available panels, validity period, and Plus-only features.',
     heading: 'Plans',
-    lead: 'The values in this table are the limits the backend enforces.',
+    lead: 'The Free plan is for learning and building a first panel. Plus is for more servers, more panels, and the complete toolset.',
     freeName: 'Free',
     plusName: 'Plus',
-    freeSummary: 'For one server and getting familiar with the install path.',
+    freeSummary: 'For getting started with one server and a Marzban trial setup.',
     plusSummary: 'For managing several servers across every supported panel.',
     perPeriod: 'per 30 days',
     freePrice: 'No cost',
@@ -261,7 +263,7 @@ export const en: Dictionary = {
   account: {
     title: 'MoonGate account',
     description:
-      'Register with email verification, sign in, and review your plan, orders and saved managed-server records in your MoonGate account.',
+      'Create an account, sign in, and review your plan, orders and saved managed-server records in your MoonGate account.',
     heading: 'Account',
     lead:
       'Your account is the same on the site and in the Android application; use it to review your plan, your orders and your saved servers.',
@@ -318,6 +320,25 @@ export const en: Dictionary = {
     tenureDays: 'days',
     adminLink: 'Open the admin panel',
     buyLink: 'Buy or renew Plus',
+    passwordChangeHeading: 'Change password',
+    passwordChangeLead: 'Enter your current password, followed by a new password.',
+    temporaryPasswordNotice:
+      'You signed in with a temporary password. Choose a new password now to keep the account secure.',
+    currentPasswordLabel: 'Current or temporary password',
+    newPasswordLabel: 'New password',
+    confirmPasswordLabel: 'Confirm new password',
+    passwordChangeSubmit: 'Save new password',
+    passwordChangeSuccess: 'The password was changed and previous sessions were closed.',
+    passwordMismatch: 'The confirmation does not match the new password.',
+    telegramHeading: 'Telegram connection',
+    telegramLead: 'Securely link the bot to this site account so email, role and subscription status come from one central account.',
+    telegramCreateCode: 'Create linking code',
+    telegramGenerating: 'Creating code…',
+    telegramCommand: 'Send this command to the bot within ten minutes:',
+    telegramLinked: 'Telegram is linked',
+    telegramUnlink: 'Disconnect Telegram',
+    telegramUnlinked: 'Telegram is not linked to this account yet.',
+    telegramError: 'The Telegram link status could not be loaded.',
     serversHeading: 'Saved server records',
     serversLead:
       'Only the display name, host, panel type and dates are shown. Server passwords and tokens are never displayed on the web.',
@@ -442,6 +463,7 @@ export const en: Dictionary = {
     tabOrders: 'Orders',
     tabMethods: 'Payment methods',
     tabReleases: 'Releases',
+    tabScreenshots: 'App screenshots',
     statsUsers: 'Total users',
     statsVerified: 'Verified users',
     statsDisabled: 'Suspended accounts',
@@ -457,6 +479,14 @@ export const en: Dictionary = {
     usersSearchPlaceholder: 'Email or username',
     usersSearchCta: 'Search',
     usersEmpty: 'No user matches that search.',
+    usersLoading: 'Loading users…',
+    usersRefresh: 'Refresh list',
+    usersPageSize: 'Rows per page',
+    usersPrevious: 'Previous page',
+    usersNext: 'Next page',
+    usersRange: 'Showing',
+    roleAdmin: 'Administrator',
+    roleUser: 'User',
     colEmail: 'Email',
     colUsername: 'Username',
     colRole: 'Access level',
@@ -475,6 +505,16 @@ export const en: Dictionary = {
     actionEnable: 'Reinstate',
     actionVerify: 'Verify email manually',
     actionGrantPlus: 'Add 30 days of Plus',
+    actionTemporaryPassword: 'Create temporary password',
+    temporaryPasswordConfirm:
+      'Replace this user’s password and close all previous sessions? The temporary password is shown only once.',
+    temporaryPasswordHeading: 'User temporary password',
+    temporaryPasswordLead:
+      'Email this password to this user. It expires after 24 hours, and the user must change it after signing in.',
+    temporaryPasswordCopy: 'Copy password',
+    temporaryPasswordCopied: 'The password was copied to the clipboard.',
+    temporaryPasswordDismiss: 'Close and clear password from this page',
+    temporaryPasswordExpires: 'Expires',
     actionDelete: 'Delete account',
     deleteConfirm: 'Delete this account? Orders are kept for the financial record.',
     statusActive: 'Active',
@@ -510,6 +550,21 @@ export const en: Dictionary = {
     methodSaved: 'Changes were saved.',
     methodGatewayNote:
       'The rial gateway stays off until a merchant licence and API key are registered; the structure is in place.',
+    screenshotsLead:
+      'Upload real application images to show them in the “Inside the app” section of the home page.',
+    screenshotAltFaLabel: 'Image description (Persian)',
+    screenshotAltEnLabel: 'Image description (English)',
+    screenshotOrderLabel: 'Display order',
+    screenshotFileLabel: 'PNG, JPEG, or WebP image',
+    screenshotUploadCta: 'Upload image',
+    screenshotUploading: 'Uploading…',
+    screenshotUploaded: 'The image was added to the home page.',
+    screenshotRequired: 'Complete the file and both image descriptions.',
+    screenshotInvalid: 'Only PNG, JPEG, and WebP images are accepted.',
+    screenshotTooLarge: 'The image exceeds the 8 MB limit.',
+    screenshotsEmpty: 'No home-page screenshot has been uploaded yet.',
+    screenshotDelete: 'Delete image',
+    screenshotDeleteConfirm: 'Remove this image from the home page?',
     releasesLead:
       'Upload the signed APK. The size and SHA-256 fingerprint are computed on the server and appear on the download page immediately.',
     releaseVersionLabel: 'Version name',
@@ -532,23 +587,26 @@ export const en: Dictionary = {
     colBuild: 'Build number',
     colSize: 'Size',
     colPublished: 'Published',
+    colPreview: 'Preview',
+    colDescription: 'Description',
+    colOrder: 'Order',
     noindexNote: 'This page is not shown in search results.',
   },
   docs: {
     title: 'Documentation and FAQ',
     description:
-      'Prerequisites, DNS preparation, safe installation, interrupted-connection and resume behaviour, backup guidance, and troubleshooting for MoonGate.',
-    heading: 'Docs & FAQ',
-    lead: 'Read this before installing; most failures come from prerequisites that were not ready.',
+      'A plain-language guide to building a VPN panel and personal configuration: VPS, domains, SSH and DNS, installation, recovery after a disconnect, backups, and troubleshooting.',
+    heading: 'Simple getting-started guide',
+    lead: 'If this is your first server or VPN panel, do not worry about technical terms; each one is explained with context when you need it.',
     tocTitle: 'On this page',
     sections: [
       {
         id: 'prerequisites',
-        title: 'Prerequisites',
-        intro: 'Have these ready before you start an installation:',
+        title: 'What do I need to get started?',
+        intro: 'The main requirement is a VPS: a rented online server where the VPN panel runs. Prepare the following:',
         items: [
-          'A VPS with root access, or a user with sudo permission.',
-          'The server IP, SSH port, and a valid password or set of credentials.',
+          'A Linux VPS with full administrative access (root or a sudo-enabled user).',
+          'The server IP, username, password, and SSH port; SSH is the secure way the app enters the server.',
           'A Linux distribution your chosen panel supports.',
           'Enough disk space and memory for the panel and its services.',
           'An Android 6 or newer device with a stable internet connection.',
@@ -556,8 +614,8 @@ export const en: Dictionary = {
       },
       {
         id: 'dns',
-        title: 'DNS preparation',
-        intro: 'Panels that obtain a valid certificate need a domain pointing at the server first:',
+        title: 'Domains and DNS in plain language',
+        intro: 'A domain is a name such as example.com, and DNS connects that name to the server IP. If your panel or connection method needs a domain, follow these steps:',
         items: [
           'Create an A record (and an AAAA record if you have IPv6) from the domain to the server IP.',
           'Wait for the record to propagate before you start the installation.',
@@ -617,12 +675,12 @@ export const en: Dictionary = {
       {
         question: 'Is MoonGate a VPN app?',
         answer:
-          'No. MoonGate is a server and panel management tool: installing, checking, backing up and organizing your own servers. It does not tunnel your traffic.',
+          'Yes. Alongside server and panel management, it has a built-in VPN that routes device traffic through the selected configuration after you grant permission.',
       },
       {
         question: 'Do I need a server to use it?',
         answer:
-          'Yes. The application works on your server; without a VPS and SSH access there is nothing for it to do.',
+          'Installing or managing a panel requires an authorized server. The VPN uses a subscription link; the current version also needs the corresponding server details saved to verify the tunnel exit.',
       },
       {
         question: 'Where is my server password kept?',
@@ -654,9 +712,9 @@ export const en: Dictionary = {
           'Yes. You sign in to both with the same email and password, and a subscription activated on the site is visible in the application.',
       },
       {
-        question: 'The verification code did not arrive; what should I do?',
+        question: 'Does account creation depend on the email service?',
         answer:
-          'Check your spam folder, and if it is not there use the resend button. One minute must pass between two sends.',
+          'No. The account is created after registration, and an email delivery outage does not prevent the user from signing in.',
       },
     ],
   },
@@ -673,8 +731,8 @@ export const en: Dictionary = {
         body: 'Email address, username, and a one-way password hash. Passwords are not stored in readable form.',
       },
       {
-        title: 'Email verification',
-        body: 'A verification code is stored as a hash for ten minutes and is deleted once used or expired. The raw code is never stored in the database.',
+        title: 'Account email',
+        body: 'The email address identifies the account and may receive optional notifications. Account creation does not depend on outbound email availability.',
       },
       {
         title: 'Server records',
@@ -683,6 +741,14 @@ export const en: Dictionary = {
       {
         title: 'Device installation identifier',
         body: 'So the free entitlement can be granted once per device, the installation identifier is stored as a keyed hash rather than the raw value.',
+      },
+      {
+        title: 'Built-in VPN and connection tests',
+        body: 'With your permission, the built-in VPN routes device traffic through the selected configuration server. Saved subscription links remain in encrypted storage on your device. Connection tests make requests to external test services and inspect the tunnel exit IP. The server operator and destination providers may see traffic passing through their systems under their own policies.',
+      },
+      {
+        title: 'Support conversations',
+        body: 'Support message text is kept in the MoonGate database so replies can be delivered. Only the account holder and support owner may read the thread. Attachments are not accepted, and message sending is limited per hour.',
       },
       {
         title: 'Payments',
@@ -780,6 +846,6 @@ export const en: Dictionary = {
     supportHeading: 'Support',
     legalHeading: 'Legal',
     disclaimer:
-      'MoonGate is a server management tool. It does not provide a VPN service, and using your servers remains your responsibility.',
+      'MoonGate includes server management and a built-in VPN. You remain responsible for your servers and configurations.',
   },
 };

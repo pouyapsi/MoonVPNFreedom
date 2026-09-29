@@ -15,6 +15,15 @@ share one origin and no API URL is baked into the client bundle.
 
 The production origin is `https://moongate.digshop.org`.
 
+Production releases are immutable directories selected through `current`
+symlinks. Build `website/dist`, create one backend archive containing
+`moonvpn_backend/` plus `requirements.txt`, and one archive containing the
+contents of `website/dist`, then run `deploy/install-release.sh` on the server.
+The installer validates the payloads, creates a consistent SQLite backup,
+activates both backend and site atomically, checks nginx and health, and restores
+the previous links if activation fails. Static release directories must remain
+mode `0755`; nginx returns 403 when a parent directory is mode `0700`.
+
 ## Layout
 
 | Path | Purpose |
@@ -25,6 +34,7 @@ The production origin is `https://moongate.digshop.org`.
 | `moonvpn_backend/moongate_site.py` | Legacy inline pages, off by default |
 | `deploy/nginx-moongate.conf` | TLS host: static site plus API proxy |
 | `deploy/backend.env.example` | Variable names, with no values |
+| `deploy/install-release.sh` | Repeatable backend + website release installer |
 | `tests/smoke_flow.py` | End-to-end check of the whole surface |
 
 ## Upgrading an existing installation
@@ -36,16 +46,16 @@ are the ones outside SQLite:
    at import time by the APK upload route. Without it the process will not start.
 2. Create the release directory, owned by the service account:
    `install -d -m 0750 -o moongate -g moongate /var/lib/moongate-backend/releases`
-3. Add the `MOONGATE_SMTP_*` variables. Until `MOONGATE_SMTP_HOST` and
-   `MOONGATE_SMTP_FROM` are both set, registration answers 503 and no new
-   account can be created. For a temporary mail-free launch only, set
-   `MOONGATE_REQUIRE_EMAIL_VERIFICATION=false`; new accounts then activate
-   immediately. The secure default is `true`. See "Sending mail" below.
+3. Set `MOONGATE_REQUIRE_EMAIL_VERIFICATION=false` so account creation remains
+   available independently of the mail provider. The `MOONGATE_SMTP_*`
+   variables are optional and may be added later for notifications. See
+   "Sending mail" below.
 4. `systemctl restart moongate-backend`, then confirm `GET /health`.
 
-At startup the schema gains `email_verifications`, `payment_methods` and
-`app_releases`; `users` gains `role`, `email_verified_at` and `disabled_at`; and
-`purchase_orders` gains `user_id`, `method_id`, `receipt_path`, `card_last4`,
+At startup the schema gains `email_verifications`, `payment_methods`,
+`app_releases` and `account_servers`; `users` gains `role`, `email_verified_at`, `disabled_at`,
+`must_change_password`, `temporary_password_expires_at` and `session_version`;
+and `purchase_orders` gains `user_id`, `method_id`, `receipt_path`, `card_last4`,
 `reference`, `reviewed_by`, `reviewed_at` and `admin_note`. Each `ALTER TABLE`
 ignores only "duplicate column name", so a restart is safe to repeat.
 
@@ -54,13 +64,28 @@ Existing accounts are unaffected. On the one release that adds
 confirmed from its `created_at`: those accounts were created before confirmation
 existed and their owners never had a code to enter, so the alternative would lock
 every current user out of an upgraded installation. Accounts created after the
-upgrade must confirm normally unless the explicit temporary
-`MOONGATE_REQUIRE_EMAIL_VERIFICATION=false` setting is present. Every address in
+upgrade activates immediately when the deployed
+`MOONGATE_REQUIRE_EMAIL_VERIFICATION=false` policy is present. Every address in
 `MOONVPN_PERMANENT_PLUS_EMAILS`
 is forced to `role='admin'`, confirmed and enabled at every startup, so a mail
 outage can never lock the only administrator out.
 
+Use `deploy/provision-owner.py` as root to configure the owner. It prompts for
+the password without echoing it, stores only a PBKDF2-SHA256 hash, adds the
+owner address to permanent Plus without removing existing addresses, restarts
+the service, verifies the resulting account and restores the previous
+environment file if provisioning fails.
+
 ## Accounts and roles
+
+### Telegram account linking
+
+`POST /v1/account/telegram-link/code` یک کد یک‌بارمصرف ده‌دقیقه‌ای برای کاربر
+واردشده می‌سازد. ربات کد را همراه شناسه تلگرام به endpoint محافظت‌شده
+`POST /v1/integrations/telegram/link` می‌فرستد. اتصال از طریق
+`GET/DELETE /v1/account/telegram-link` قابل مشاهده یا قطع است. endpointهای
+integration فقط با راز مستقل `MOONGATE_TELEGRAM_BOT_SERVICE_KEY` در هدر
+`X-MoonGate-Bot-Key` قابل دسترسی هستند.
 
 Passwords are PBKDF2-SHA256; sessions are HMAC-signed bearer tokens valid for 30
 days. The admin role is read **from the database on every request**, never from
@@ -75,6 +100,19 @@ re-sent more than once a minute.
 can tell "confirm your email" apart from "this account is suspended" without
 parsing the message. `/v1/auth/resend-code` gives the same answer whether or not
 the address exists, so it cannot be used to enumerate accounts.
+
+Password recovery is deliberately an administrator-assisted workflow. An
+administrator can issue a random temporary password from the Users tab. Only
+its hash is stored, every existing session is revoked, and the temporary
+password expires after 24 hours. The password is shown to the administrator
+once and the user must replace it after signing in. Original passwords cannot
+be viewed or sent because they are never stored in recoverable form.
+
+Saved Android server records are synchronized through the authenticated account
+API. Their detail payloads are encrypted with the backend master key before they
+reach SQLite. A deletion leaves an account-scoped tombstone, preventing an old
+phone from restoring a server the user deliberately removed. The existing
+installation-token server API remains separate for backward compatibility.
 
 ## Payment methods
 
@@ -91,9 +129,22 @@ optional tracking number; nothing else about the card is stored.
 `ir-gateway` is present but `GATEWAY_READY = False`, so it stays hidden until a
 provider is connected.
 
+TON orders collect exactly 4 TON for 30 days of Plus. The USD amount stored on
+the order is the live equivalent at quote time, not a second amount the buyer
+must pay. Each order has a unique memo; settlement requires both the exact memo
+and an amount of at least 4 TON, ignores aborted transactions and records the
+transaction hash so it cannot settle another order. `MOONGATE_TONCENTER_API_KEY`
+is optional for low-volume installations and is sent as `X-API-Key` when set.
+
 ## Releases
 
 `POST /v1/admin/releases` accepts a multipart upload from an administrator only.
+
+The home-page application gallery is managed separately. `POST
+/v1/admin/screenshots` accepts an administrator-authenticated PNG, JPEG, or WebP
+image (up to 8 MB) with Persian and English alternative text. Public clients read
+the ordered metadata from `GET /v1/screenshots`; image bytes are streamed from
+backend-managed storage rather than exposed as writable web-root files.
 The file must end in `.apk` and begin with `PK`, is written under a generated
 name (never the client's filename) into `MOONGATE_RELEASE_DIR`, and is cut off
 at `MOONGATE_RELEASE_MAX_BYTES` while streaming. That directory is outside the
@@ -103,7 +154,9 @@ download page shows that value, so a checksum is never hand-entered.
 
 ## Sending mail
 
-Set `MOONGATE_SMTP_HOST`, `MOONGATE_SMTP_PORT`, `MOONGATE_SMTP_USER`,
+Mail is optional and account registration does not depend on it when
+`MOONGATE_REQUIRE_EMAIL_VERIFICATION=false`. To send notifications, set
+`MOONGATE_SMTP_HOST`, `MOONGATE_SMTP_PORT`, `MOONGATE_SMTP_USER`,
 `MOONGATE_SMTP_PASSWORD`, `MOONGATE_SMTP_FROM` and `MOONGATE_SMTP_FROM_NAME`.
 Use STARTTLS on port 587 (`MOONGATE_SMTP_STARTTLS=true`) or implicit TLS on 465
 (`MOONGATE_SMTP_SSL=true`) — never both. Settings are read at call time, so a
@@ -123,6 +176,9 @@ enabled, a free claim can be forged.
 
 ```
 python -m tests.smoke_flow
+python -m tests.password_recovery_flow
+python -m tests.ton_payment_flow
+python -m tests.account_server_sync_flow
 ```
 
 Runs the whole surface against an in-memory mail sink: registration issues no
@@ -130,6 +186,10 @@ session, a wrong code is refused, a used code cannot be replayed, card-to-card
 is hidden until the tenure rule is met, a foreign order is invisible, approval
 extends the expiry and mails the buyer, suspension blocks sign-in, an admin
 cannot demote themselves, and an upload round-trips while a non-APK is refused.
+The focused password-recovery and TON tests verify token revocation, mandatory
+password replacement, memo validation, amount validation and idempotent payment
+settlement. The account-server test covers encrypted storage, restoration after
+sign-in, explicit deletion and stale-device resurrection prevention.
 
 ## Compatibility
 

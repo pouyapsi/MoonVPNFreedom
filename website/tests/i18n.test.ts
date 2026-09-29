@@ -13,6 +13,8 @@ import { DICTIONARIES } from '../src/i18n';
 import { LOCALES, localizePath, parsePath, otherLocale } from '../src/i18n/locales';
 import { ROUTES, headerRoutes, footerRoutes } from '../src/data/routes';
 import { PLAN_FEATURES } from '../src/data/pricing';
+import { guideBundle } from '../src/data/guides';
+import { HOME_KEYWORDS_FA } from '../src/data/seo-keywords';
 
 type Json = unknown;
 
@@ -221,5 +223,33 @@ describe('pricing table', () => {
         ).toBeTruthy();
       }
     }
+  });
+});
+
+describe('search guides', () => {
+  it('keeps the same guide slugs in both locales', () => {
+    const faSlugs = guideBundle('fa').guides.map((guide) => guide.slug).sort();
+    const enSlugs = guideBundle('en').guides.map((guide) => guide.slug).sort();
+    expect(enSlugs).toEqual(faSlugs);
+    expect(new Set(faSlugs).size).toBe(faSlugs.length);
+  });
+
+  it('keeps every guide substantive', () => {
+    for (const locale of LOCALES) {
+      for (const guide of guideBundle(locale).guides) {
+        expect(guide.title.length).toBeGreaterThan(20);
+        expect(guide.description.length).toBeGreaterThan(60);
+        expect(guide.sections.length).toBeGreaterThanOrEqual(4);
+        expect(guide.faq.length).toBeGreaterThanOrEqual(2);
+      }
+    }
+  });
+});
+
+describe('supplemental home-page discovery phrases', () => {
+  it('contains at least one hundred unique, non-empty phrases', () => {
+    expect(HOME_KEYWORDS_FA.length).toBeGreaterThanOrEqual(100);
+    expect(new Set(HOME_KEYWORDS_FA).size).toBe(HOME_KEYWORDS_FA.length);
+    for (const phrase of HOME_KEYWORDS_FA) expect(phrase.trim().length).toBeGreaterThan(4);
   });
 });

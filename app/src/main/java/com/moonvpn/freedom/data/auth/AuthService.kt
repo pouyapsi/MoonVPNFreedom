@@ -23,6 +23,16 @@ object AuthService {
             .put("password", password)
     )
 
+    suspend fun verifyEmail(email: String, code: String): AuthResult = request(
+        path = "/v1/auth/verify-email",
+        body = JSONObject().put("email", email.trim()).put("code", code.trim())
+    )
+
+    suspend fun resendCode(email: String): AuthResult = request(
+        path = "/v1/auth/resend-code",
+        body = JSONObject().put("email", email.trim())
+    )
+
     private suspend fun request(path: String, body: JSONObject): AuthResult = withContext(Dispatchers.IO) {
         runCatching {
             val connection = (URL(Constants.BACKEND_BASE_URL + path)
@@ -43,7 +53,14 @@ object AuthService {
                 if (status !in 200..299) {
                     return@runCatching AuthResult.Failed(
                         json.optString("detail").takeIf(String::isNotBlank)
-                            ?: "Account server returned HTTP $status."
+                            ?: "Account server returned HTTP $status.",
+                        status
+                    )
+                }
+                if (json.optString("status") == "verification_required") {
+                    return@runCatching AuthResult.PendingVerification(
+                        email = json.getString("email"),
+                        expiresInMinutes = json.optInt("expires_in_minutes", 15)
                     )
                 }
                 AuthResult.Success(
@@ -55,7 +72,8 @@ object AuthService {
                         plan = json.getString("plan"),
                         expiresAt = if (json.isNull("expires_at")) null else json.getLong("expires_at"),
                         permanent = json.optBoolean("permanent"),
-                        message = json.optString("message")
+                        message = json.optString("message"),
+                        role = json.optString("role", "user")
                     )
                 )
             } finally {

@@ -17,7 +17,7 @@ import logging
 import sqlite3
 from typing import Any
 
-from . import ai, chain, config, db, orders, payments, products, strings
+from . import ai, chain, config, db, moongate, orders, payments, products, strings
 from . import telegram as tg
 from .telegram import esc
 
@@ -370,7 +370,17 @@ def _submit_review(chat_id: int, user_id: int, order_id: str, *, card_last4: str
 
 
 def account(chat_id: int, user_id: int) -> None:
+    linked = None
+    try:
+        linked = moongate.linked_telegram_user(user_id)
+    except (moongate.MoonGateUnavailable, moongate.MoonGateNotConfigured):
+        pass
     with db.db() as connection:
+        if linked:
+            connection.execute(
+                "UPDATE users SET email=?, backend_user_id=? WHERE telegram_id=?",
+                (str(linked.get("email", "")), str(linked.get("user_id", "")), user_id),
+            )
         row = connection.execute("SELECT * FROM users WHERE telegram_id=?", (user_id,)).fetchone()
         count = int(connection.execute(
             "SELECT COUNT(*) AS total FROM orders WHERE telegram_id=?", (user_id,)
@@ -384,8 +394,37 @@ def account(chat_id: int, user_id: int) -> None:
     )
     tg.send(chat_id, body, keyboard=tg.inline([
         [("🧾 سفارش‌های من", "myorders")],
-        [("✉️ ثبت/تغییر ایمیل MoonGate", "setemail")],
+        [(("✅ متصل به حساب سایت" if linked else "🔗 اتصال به حساب سایت"), "linkhelp")],
     ]))
+
+
+def link_account(chat_id: int, user: sqlite3.Row, code: str) -> None:
+    if not code.strip():
+        tg.send(chat_id, strings.LINK_ACCOUNT_HELP)
+        return
+    try:
+        account_row = moongate.link_telegram(
+            code,
+            int(user["telegram_id"]),
+            str(user["username"] or ""),
+            str(user["first_name"] or ""),
+        )
+    except moongate.InvalidLinkCode:
+        tg.send(chat_id, strings.LINK_ACCOUNT_INVALID)
+        return
+    except (moongate.MoonGateUnavailable, moongate.MoonGateNotConfigured):
+        tg.send(chat_id, strings.LINK_ACCOUNT_UNAVAILABLE)
+        return
+    with db.db() as connection:
+        connection.execute(
+            "UPDATE users SET email=?, backend_user_id=? WHERE telegram_id=?",
+            (str(account_row.get("email", "")), str(account_row.get("user_id", "")), user["telegram_id"]),
+        )
+    tg.send(
+        chat_id,
+        strings.LINK_ACCOUNT_OK.format(email=esc(str(account_row.get("email", "")))),
+        keyboard=main_menu(int(user["telegram_id"])),
+    )
 
 
 def my_orders(chat_id: int, message_id: int, user_id: int) -> None:

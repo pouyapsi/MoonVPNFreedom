@@ -56,8 +56,11 @@ internal class InternalVpnBenchmarkRunner(context: Context, expectedExitIps: Set
     private fun checkRoute() {
         val trace = transport.trace()
         val ip = normalize(trace["ip"])
-        check(ip != null && ip in acceptedIps) {
-            "The tested configuration does not exit through the selected server."
+        check(ip != null) { "The VPN exit address could not be verified." }
+        if (acceptedIps.isNotEmpty()) {
+            check(ip in acceptedIps) {
+                "The tested configuration does not exit through the selected server."
+            }
         }
         val observed = ip to trace["colo"]
         check(traceIdentity == null || traceIdentity == observed) {

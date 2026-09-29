@@ -14,11 +14,11 @@ class StaticServerCatalogueTest {
     }
 
     @Test
-    fun `sale price includes the thirty percent margin`() {
+    fun `sale price includes the twenty percent margin`() {
         val p1 = StaticServerCatalogue.plans.single { it.sku == "provm-p1" }
 
         assertEquals(7.95, p1.providerUsdPrice, 0.001)
-        assertEquals(2.39, p1.serviceFeeUsd, 0.001)
-        assertEquals(10.34, p1.usdPrice, 0.001)
+        assertEquals(1.59, p1.serviceFeeUsd, 0.001)
+        assertEquals(9.54, p1.usdPrice, 0.001)
     }
 }

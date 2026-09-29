@@ -13,9 +13,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import com.moonvpn.freedom.data.auth.AuthSessionRepository
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
@@ -25,6 +30,7 @@ import com.moonvpn.freedom.feature.mirza.MirzaSetupButton
 
 @Composable
 fun PlusDashboardScreen(navController: NavController) {
+    var accountSession by remember { mutableStateOf(AuthSessionRepository.current()) }
     val plus = LicenseRepository.isPlus()
     val openPlusFeature: (String) -> Unit = { route ->
         navController.navigate(if (plus) route else Routes.PlusBenefits)
@@ -37,6 +43,36 @@ fun PlusDashboardScreen(navController: NavController) {
             .padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        OutlinedButton(
+            onClick = {
+                if (accountSession == null) {
+                    navController.navigate(Routes.AccountLogin)
+                } else {
+                    AuthSessionRepository.clear()
+                    accountSession = null
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(
+                if (accountSession == null) {
+                    localText(
+                        "ورود به حساب MoonGate",
+                        "Sign in to MoonGate",
+                        "Войти в MoonGate",
+                        "登录 MoonGate"
+                    )
+                } else {
+                    localText(
+                        "خروج از حساب کاربری",
+                        "Sign out",
+                        "Выйти из аккаунта",
+                        "退出账户"
+                    )
+                }
+            )
+        }
+
         LanguageSelector()
         WizardBackButton(navController::popBackStack)
         Text(
@@ -93,6 +129,14 @@ fun PlusDashboardScreen(navController: NavController) {
         ) { Text(localText(if (plus) "پاک‌سازی برنامه‌های سرور" else "🔒 پاک‌سازی سرور (Plus)", if (plus) "Clean server applications" else "🔒 Clean server applications (Plus)", "Очистить приложения сервера", "清理服务器应用")) }
 
         MirzaSetupButton(navController)
+
+        PrivacyPolicyButton()
+        AccountDeletionButton { navController.navigate(Routes.AccountDeletion) }
+
+        OutlinedButton(onClick = { navController.navigate(Routes.SupportChat) },
+            modifier = Modifier.fillMaxWidth()) {
+            Text(localText("گفت‌وگو با پشتیبانی", "Support conversation"))
+        }
 
         if (!plus) {
             Button(

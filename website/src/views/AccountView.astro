@@ -250,6 +250,55 @@ const t = dictionary(locale);
         </div>
       </div>
 
+      <div class="card account__card" id="telegram-link-card">
+        <h2>{t.account.telegramHeading}</h2>
+        <p class="muted">{t.account.telegramLead}</p>
+        <p id="telegram-link-status">{t.account.telegramUnlinked}</p>
+        <div class="note" id="telegram-link-code" hidden>
+          <p>{t.account.telegramCommand}</p>
+          <code id="telegram-link-command" class="mono-wrap"></code>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn--primary" type="button" id="telegram-link-create">
+            {t.account.telegramCreateCode}
+          </button>
+          <button class="btn btn--ghost" type="button" id="telegram-link-remove" hidden>
+            {t.account.telegramUnlink}
+          </button>
+        </div>
+        <p class="field__error" id="telegram-link-error" role="alert"></p>
+      </div>
+
+      <div class="card account__card" id="password-change-card">
+        <h2>{t.account.passwordChangeHeading}</h2>
+        <p class="field__error field__error--form" id="temporary-password-notice" hidden>
+          {t.account.temporaryPasswordNotice}
+        </p>
+        <p class="muted">{t.account.passwordChangeLead}</p>
+        <form id="password-change-form" novalidate>
+          <div class="field">
+            <label for="current-password">{t.account.currentPasswordLabel}</label>
+            <input id="current-password" type="password" autocomplete="current-password" required />
+            <p class="field__error" id="current-password-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="new-password">{t.account.newPasswordLabel}</label>
+            <input id="new-password" type="password" autocomplete="new-password" required />
+            <p class="field__error" id="new-password-error" role="alert"></p>
+          </div>
+          <div class="field">
+            <label for="confirm-password">{t.account.confirmPasswordLabel}</label>
+            <input id="confirm-password" type="password" autocomplete="new-password" required />
+            <p class="field__error" id="confirm-password-error" role="alert"></p>
+          </div>
+          <button class="btn btn--primary" type="submit" id="password-change-submit">
+            {t.account.passwordChangeSubmit}
+          </button>
+          <p class="field__error field__error--form" id="password-change-error" role="alert"></p>
+          <p class="field__success" id="password-change-success" role="status"></p>
+        </form>
+      </div>
+
       <div class="section__head account__servers-head">
         <h2>{t.account.serversHeading}</h2>
         <p>{t.account.serversLead}</p>
@@ -305,6 +354,14 @@ const t = dictionary(locale);
   noExpiry: t.account.noExpiry,
   unnamedServer: t.account.unnamedServer,
   serversError: t.account.serversError,
+  passwordChangeSubmit: t.account.passwordChangeSubmit,
+  passwordChangeSuccess: t.account.passwordChangeSuccess,
+  passwordMismatch: t.account.passwordMismatch,
+  telegramCreateCode: t.account.telegramCreateCode,
+  telegramGenerating: t.account.telegramGenerating,
+  telegramLinked: t.account.telegramLinked,
+  telegramUnlinked: t.account.telegramUnlinked,
+  telegramError: t.account.telegramError,
   notAvailable: t.common.notAvailable,
 })} />
 
@@ -315,6 +372,10 @@ const t = dictionary(locale);
     verifyEmail,
     resendCode,
     listServers,
+    changePassword,
+    telegramLinkStatus,
+    createTelegramLinkCode,
+    unlinkTelegram,
     setToken,
     ApiError,
     type AuthResponse,
@@ -351,6 +412,14 @@ const t = dictionary(locale);
     noExpiry: string;
     unnamedServer: string;
     serversError: string;
+    passwordChangeSubmit: string;
+    passwordChangeSuccess: string;
+    passwordMismatch: string;
+    telegramCreateCode: string;
+    telegramGenerating: string;
+    telegramLinked: string;
+    telegramUnlinked: string;
+    telegramError: string;
     notAvailable: string;
   }
 
@@ -517,9 +586,13 @@ const t = dictionary(locale);
       const adminLink = el('dash-admin-link');
       if (adminLink) adminLink.hidden = auth.role !== 'admin';
 
+      const temporaryNotice = el('temporary-password-notice');
+      if (temporaryNotice) temporaryNotice.hidden = !auth.must_change_password;
+
       if (authPane) authPane.hidden = true;
       if (dashboard) dashboard.hidden = false;
       void loadServers();
+      void loadTelegramLink();
     };
 
     const signOut = () => {
@@ -528,11 +601,115 @@ const t = dictionary(locale);
       if (authPane) authPane.hidden = false;
       const body = el('servers-body');
       if (body) body.replaceChildren();
+      const telegramCode = el('telegram-link-code');
+      if (telegramCode) telegramCode.hidden = true;
       showVerifyStep(false);
       selectTab('tab-login');
     };
 
     el('logout')?.addEventListener('click', signOut);
+
+    async function loadTelegramLink() {
+      const statusNode = el('telegram-link-status');
+      const removeButton = el<HTMLButtonElement>('telegram-link-remove');
+      const errorNode = el('telegram-link-error');
+      if (errorNode) errorNode.textContent = '';
+      try {
+        const status = await telegramLinkStatus();
+        if (statusNode) {
+          statusNode.textContent = status.linked
+            ? `${strings.telegramLinked}${status.telegram_username ? ` — @${status.telegram_username}` : ''}`
+            : strings.telegramUnlinked;
+        }
+        if (removeButton) removeButton.hidden = !status.linked;
+      } catch {
+        if (errorNode) errorNode.textContent = strings.telegramError;
+      }
+    }
+
+    el('telegram-link-create')?.addEventListener('click', () => {
+      void (async () => {
+        const button = el<HTMLButtonElement>('telegram-link-create');
+        const errorNode = el('telegram-link-error');
+        if (errorNode) errorNode.textContent = '';
+        if (button) {
+          button.disabled = true;
+          button.textContent = strings.telegramGenerating;
+        }
+        try {
+          const result = await createTelegramLinkCode();
+          const box = el('telegram-link-code');
+          const command = el('telegram-link-command');
+          if (command) command.textContent = `/link ${result.code}`;
+          if (box) box.hidden = false;
+        } catch {
+          if (errorNode) errorNode.textContent = strings.telegramError;
+        } finally {
+          if (button) {
+            button.disabled = false;
+            button.textContent = strings.telegramCreateCode;
+          }
+        }
+      })();
+    });
+
+    el('telegram-link-remove')?.addEventListener('click', () => {
+      void (async () => {
+        const errorNode = el('telegram-link-error');
+        try {
+          await unlinkTelegram();
+          const box = el('telegram-link-code');
+          if (box) box.hidden = true;
+          await loadTelegramLink();
+        } catch {
+          if (errorNode) errorNode.textContent = strings.telegramError;
+        }
+      })();
+    });
+
+    el<HTMLFormElement>('password-change-form')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const currentPassword = el<HTMLInputElement>('current-password')?.value ?? '';
+      const newPassword = el<HTMLInputElement>('new-password')?.value ?? '';
+      const confirmation = el<HTMLInputElement>('confirm-password')?.value ?? '';
+      const currentError = validatePassword(currentPassword);
+      const newError = validatePassword(newPassword);
+      showError('current-password-error', currentError);
+      showError('new-password-error', newError);
+      const confirmationError = el('confirm-password-error');
+      if (confirmationError) {
+        confirmationError.textContent = confirmation === newPassword ? '' : strings.passwordMismatch;
+      }
+      if (currentError || newError || confirmation !== newPassword) return;
+
+      void (async () => {
+        const button = el<HTMLButtonElement>('password-change-submit');
+        const errorNode = el('password-change-error');
+        const successNode = el('password-change-success');
+        if (errorNode) errorNode.textContent = '';
+        if (successNode) successNode.textContent = '';
+        if (button) {
+          button.disabled = true;
+          button.textContent = strings.submitting;
+        }
+        try {
+          const auth = await changePassword(currentPassword, newPassword);
+          renderDashboard(auth);
+          for (const id of ['current-password', 'new-password', 'confirm-password']) {
+            const input = el<HTMLInputElement>(id);
+            if (input) input.value = '';
+          }
+          if (successNode) successNode.textContent = strings.passwordChangeSuccess;
+        } catch (error) {
+          if (errorNode) errorNode.textContent = apiMessage(error);
+        } finally {
+          if (button) {
+            button.disabled = false;
+            button.textContent = strings.passwordChangeSubmit;
+          }
+        }
+      })();
+    });
 
     // ---------- Server records ----------
 
@@ -694,11 +871,13 @@ const t = dictionary(locale);
           button.textContent = strings.submitting;
         }
         try {
-          // Registration returns no session: the account exists but is inert
-          // until the code proves the address.
-          const pending = await register(email.trim(), username.trim().toLowerCase(), password);
-          resendAllowedAt = Date.now() + 60_000;
-          showVerifyStep(true, pending.email);
+          const result = await register(email.trim(), username.trim().toLowerCase(), password);
+          if ('token' in result) {
+            renderDashboard(result);
+          } else {
+            resendAllowedAt = Date.now() + 60_000;
+            showVerifyStep(true, result.email);
+          }
         } catch (error) {
           if (errorNode) {
             errorNode.textContent =

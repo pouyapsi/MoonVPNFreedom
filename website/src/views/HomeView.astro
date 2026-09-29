@@ -2,12 +2,13 @@
 /**
  * Home page body. Shared by `/` (fa) and `/en` (en).
  *
- * Claims are limited to what the dictionaries state; there are no metrics,
- * testimonials or screenshots, because none have been published yet.
+ * Claims are limited to what the dictionaries state. Application screenshots
+ * are fetched from the public, read-only gallery API managed by administrators.
  */
 import { dictionary } from '../i18n';
 import { localizePath, type Locale } from '../i18n/locales';
 import { SUPPORTED_PANELS } from '../data/site';
+import { guideBundle } from '../data/guides';
 import Wordmark from '../components/Wordmark.astro';
 
 interface Props {
@@ -16,6 +17,14 @@ interface Props {
 
 const { locale } = Astro.props;
 const t = dictionary(locale);
+const guides = guideBundle(locale);
+const beginnerGuide = guides.guides.find(
+  (guide) => guide.slug === 'vpn-panel-config-beginner-guide',
+);
+const featuredGuides = [
+  ...(beginnerGuide ? [beginnerGuide] : []),
+  ...guides.guides.filter((guide) => guide.slug !== beginnerGuide?.slug).slice(0, 2),
+];
 ---
 
 <section class="hero">
@@ -39,6 +48,33 @@ const t = dictionary(locale);
 
     <div class="hero__art" role="img" aria-label={t.home.heroGraphicLabel}>
       <Wordmark size={9} />
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="shell">
+    <div class="section__head">
+      <h2>{guides.ui.heading}</h2>
+      <p>{guides.ui.lead}</p>
+    </div>
+    <div class="grid guide-grid">
+      {
+        featuredGuides.map((guide) => (
+          <article class="card guide-card">
+            <h3>{guide.heading}</h3>
+            <p>{guide.description}</p>
+            <a class="guide-card__link" href={localizePath(locale, `guides/${guide.slug}`)}>
+              {guides.ui.readGuide}
+            </a>
+          </article>
+        ))
+      }
+    </div>
+    <div class="btn-row section__actions">
+      <a class="btn btn--ghost" href={localizePath(locale, 'guides')}>
+        {guides.ui.breadcrumbGuides}
+      </a>
     </div>
   </div>
 </section>
@@ -109,14 +145,47 @@ const t = dictionary(locale);
 </section>
 
 <section class="section">
-  <div class="shell">
+  <div class="shell" id="app-screenshots" data-locale={locale}>
     <div class="section__head">
       <h2>{t.home.screenshotsTitle}</h2>
       <p>{t.home.screenshotsLead}</p>
     </div>
-    <p class="placeholder">{t.home.screenshotsPlaceholder}</p>
+    <div class="screenshot-gallery" id="screenshot-gallery" hidden></div>
+    <p class="placeholder" id="screenshot-placeholder">{t.home.screenshotsPlaceholder}</p>
   </div>
 </section>
+
+<script>
+  import { listScreenshots } from '../lib/api';
+
+  const root = document.getElementById('app-screenshots');
+  const gallery = document.getElementById('screenshot-gallery');
+  const placeholder = document.getElementById('screenshot-placeholder');
+  if (root && gallery) {
+    const locale = root.dataset.locale === 'en' ? 'en' : 'fa';
+    void listScreenshots()
+      .then((screenshots) => {
+        gallery.replaceChildren();
+        for (const screenshot of screenshots) {
+          const figure = document.createElement('figure');
+          figure.className = 'screenshot-gallery__item';
+          const image = document.createElement('img');
+          image.src = screenshot.image_url;
+          image.alt = locale === 'en' ? screenshot.alt_en : screenshot.alt_fa;
+          image.loading = 'lazy';
+          image.decoding = 'async';
+          figure.append(image);
+          gallery.append(figure);
+        }
+        gallery.hidden = screenshots.length === 0;
+        if (placeholder) placeholder.hidden = screenshots.length > 0;
+      })
+      .catch(() => {
+        gallery.hidden = true;
+        if (placeholder) placeholder.hidden = false;
+      });
+  }
+</script>
 
 <section class="section section--tight">
   <div class="shell">

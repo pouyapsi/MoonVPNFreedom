@@ -26,5 +26,11 @@ data class ServerInfo(
     val parentServerId: String = "",
     val panelName: String = "",
     val panelUrl: String = "",
-    val installedInbounds: List<String> = emptyList()
+    val subscriptionUrl: String = "",
+    val installedInbounds: List<String> = emptyList(),
+    // Additional route addresses. The original fields above stay unchanged for
+    // backward compatibility with saved servers and older cloud records.
+    val directDomains: List<String> = emptyList(),
+    val relayDomains: List<String> = emptyList(),
+    val relayForwardedPorts: List<Int> = emptyList()
 )

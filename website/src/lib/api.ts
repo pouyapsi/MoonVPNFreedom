@@ -47,6 +47,7 @@ export interface AuthResponse {
   message: string;
   role: string;
   plus_tenure_days: number;
+  must_change_password: boolean;
 }
 
 /** Returned by register/resend: a code was mailed and no session exists yet. */
@@ -99,6 +100,16 @@ export interface ReleaseInfo {
   download_url: string;
 }
 
+export interface ScreenshotInfo {
+  id: string;
+  image_url: string;
+  alt_fa: string;
+  alt_en: string;
+  sort_order: number;
+  size_bytes: number;
+  uploaded_at: string;
+}
+
 export interface AdminStats {
   users_total: number;
   users_verified: number;
@@ -126,6 +137,15 @@ export interface AdminUser {
   plus_expires_at: string | null;
   plus_tenure_days: number;
   orders: number;
+  must_change_password: boolean;
+}
+
+export interface TemporaryPassword {
+  user_id: string;
+  email: string;
+  username: string;
+  temporary_password: string;
+  expires_at: string;
 }
 
 export interface AdminOrder {
@@ -174,6 +194,18 @@ export interface HealthResponse {
   status: string;
   version: string;
   time: string;
+}
+
+export interface TelegramLinkStatus {
+  linked: boolean;
+  telegram_id: number | null;
+  telegram_username: string;
+  linked_at: string | null;
+}
+
+export interface TelegramLinkCode {
+  code: string;
+  expires_at: string;
 }
 
 let sessionToken: string | null = null;
@@ -252,7 +284,7 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
 }
 
 export const register = (email: string, username: string, password: string) =>
-  request<VerificationPending>('/v1/auth/register', {
+  request<VerificationPending | AuthResponse>('/v1/auth/register', {
     method: 'POST',
     body: { email, username, password },
   });
@@ -275,9 +307,28 @@ export const login = (identifier: string, password: string) =>
     body: { identifier, password },
   });
 
+export const changePassword = (currentPassword: string, newPassword: string) =>
+  request<AuthResponse>('/v1/account/change-password', {
+    method: 'POST',
+    body: { current_password: currentPassword, new_password: newPassword },
+    auth: true,
+  });
+
 export const listServers = () => request<ServerRecord[]>('/v1/servers', { auth: true });
 
+export const telegramLinkStatus = () =>
+  request<TelegramLinkStatus>('/v1/account/telegram-link', { auth: true });
+
+export const createTelegramLinkCode = () =>
+  request<TelegramLinkCode>('/v1/account/telegram-link/code', { method: 'POST', auth: true });
+
+export const unlinkTelegram = () =>
+  request<void>('/v1/account/telegram-link', { method: 'DELETE', auth: true });
+
 export const health = () => request<HealthResponse>('/health', { timeoutMs: 8000 });
+
+export const listScreenshots = () =>
+  request<ScreenshotInfo[]>('/v1/screenshots', { timeoutMs: 8000 });
 
 /* ---------- Store ---------- */
 
@@ -316,9 +367,9 @@ export const currentRelease = () => request<ReleaseInfo>('/v1/releases/current')
 
 export const adminStats = () => request<AdminStats>('/v1/admin/stats', { auth: true });
 
-export const adminUsers = (search = '') =>
+export const adminUsers = (search = '', limit = 25, offset = 0) =>
   request<AdminUser[]>(
-    `/v1/admin/users${search ? `?search=${encodeURIComponent(search)}` : ''}`,
+    `/v1/admin/users?search=${encodeURIComponent(search)}&limit=${encodeURIComponent(limit)}&offset=${encodeURIComponent(offset)}`,
     { auth: true },
   );
 
@@ -342,6 +393,12 @@ export const adminDeleteUser = (userId: string) =>
     method: 'DELETE',
     auth: true,
   });
+
+export const adminCreateTemporaryPassword = (userId: string) =>
+  request<TemporaryPassword>(
+    `/v1/admin/users/${encodeURIComponent(userId)}/temporary-password`,
+    { method: 'POST', auth: true },
+  );
 
 export const adminOrders = (statusFilter = '') =>
   request<AdminOrder[]>(
@@ -370,6 +427,47 @@ export const adminUpdatePaymentMethod = (
   });
 
 export const adminReleases = () => request<ReleaseInfo[]>('/v1/admin/releases', { auth: true });
+
+export const adminScreenshots = () =>
+  request<ScreenshotInfo[]>('/v1/admin/screenshots', { auth: true });
+
+export const adminDeleteScreenshot = (screenshotId: string) =>
+  request<void>(`/v1/admin/screenshots/${encodeURIComponent(screenshotId)}`, {
+    method: 'DELETE',
+    auth: true,
+  });
+
+export async function adminUploadScreenshot(
+  form: FormData,
+  timeoutMs = 120000,
+): Promise<ScreenshotInfo> {
+  const token = getToken();
+  if (!token) throw new ApiError('sessionExpired', 401);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch('/v1/admin/screenshots', {
+      method: 'POST',
+      headers: { Accept: 'application/json', Authorization: `Bearer ${token}` },
+      body: form,
+      signal: controller.signal,
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError('network');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (!response.ok) throw new ApiError(kindFor(response.status), response.status);
+  try {
+    return (await response.json()) as ScreenshotInfo;
+  } catch {
+    throw new ApiError('unexpected', response.status);
+  }
+}
 
 /**
  * Uploads an APK. This is the one call that does not go through `request()`:

@@ -20,6 +20,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,13 +34,18 @@ import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.localization.localText
 import com.moonvpn.freedom.navigation.Routes
 import com.moonvpn.freedom.ui.components.WizardBackButton
+import kotlinx.coroutines.launch
 
 @Composable
 fun SavedServersScreen(navController: NavController) {
     val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val telegramBackupService = remember { ServerBackupTelegramService() }
     val lifecycleOwner = LocalLifecycleOwner.current
     var servers by remember { mutableStateOf(ServerRepository.listServers()) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
+    var backupMessage by remember { mutableStateOf<String?>(null) }
+    var backupRunningId by remember { mutableStateOf<String?>(null) }
     val current = ServerRepository.getServer()
     var expandedServerId by remember { mutableStateOf(current?.id.orEmpty()) }
     val selectingForConfiguration =
@@ -95,6 +101,7 @@ fun SavedServersScreen(navController: NavController) {
             localText("فهرست سرورها", "Saved servers", "Сохранённые серверы", "已保存的服务器"),
             style = MaterialTheme.typography.headlineSmall
         )
+        backupMessage?.let { Text(it, color = MaterialTheme.colorScheme.secondary) }
         Button(
             onClick = {
                 ServerRepository.beginNewServer()
@@ -252,6 +259,44 @@ fun SavedServersScreen(navController: NavController) {
                         Text(if (expanded) "Hide server tools" else "Open server tools")
                     }
                     if (expanded) {
+                    val backupBotConfigured = server.marzbanTelegramBotToken.isNotBlank() &&
+                        server.ownerTelegramId.isNotBlank()
+                    Button(
+                        enabled = backupRunningId == null && backupBotConfigured,
+                        onClick = {
+                            backupRunningId = server.id
+                            backupMessage = localText(
+                                "در حال ساخت و ارسال مستقیم بکاپ به ربات معرفی‌شده…",
+                                "Creating and sending the backup directly to the configured bot…"
+                            )
+                            scope.launch {
+                                val result = telegramBackupService.send(server)
+                                backupMessage = if (result.success) {
+                                    localText(
+                                        "بکاپ به رباتی که توکن آن در اطلاعات اولیه ثبت شده بود و برای شناسه عددی ادمین ارسال شد.",
+                                        "The backup was sent through the bot token from the initial information to the numeric administrator ID."
+                                    )
+                                } else result.message
+                                backupRunningId = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(localText(
+                            if (backupRunningId == server.id) "در حال ارسال مستقیم به ربات…" else "ارسال بکاپ به ربات اطلاعات اولیه",
+                            if (backupRunningId == server.id) "Sending directly to the bot…" else "Send backup to the bot from initial setup"
+                        ))
+                    }
+                    if (!backupBotConfigured) {
+                        Text(
+                            localText(
+                                "برای ارسال مستقیم، Bot Token و شناسه عددی ادمین را در اطلاعات اولیه این سرور ثبت کنید.",
+                                "To send directly, save the Bot Token and numeric administrator ID in this server's initial information."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                     OutlinedButton(
                         onClick = {
                             ServerRepository.selectServer(server.id)

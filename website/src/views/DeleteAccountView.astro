@@ -1,0 +1,30 @@
+---
+import { SUPPORT_EMAIL } from '../data/site';
+import type { Locale } from '../i18n/locales';
+
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const fa = locale === 'fa';
+const subject = encodeURIComponent('MoonGate account deletion request');
+---
+
+<section class="page-head">
+  <div class="shell">
+    <h1>{fa ? 'درخواست حذف حساب MoonGate' : 'Request deletion of your MoonGate account'}</h1>
+    <p>{fa
+      ? 'اگر برنامه را حذف کرده‌اید نیز می‌توانید از همین صفحه درخواست حذف حساب و داده‌های مرتبط را شروع کنید.'
+      : 'You can start a request to delete your account and associated data here even if you no longer have the app.'}</p>
+  </div>
+</section>
+<section class="section">
+  <div class="shell prose">
+    <h2>{fa ? 'چطور درخواست بدهم؟' : 'How to request deletion'}</h2>
+    <p>{fa
+      ? 'از ایمیل ثبت‌شده در حساب به پشتیبانی پیام بفرستید و بنویسید خواهان حذف حساب MoonGate و داده‌های مرتبط هستید. پشتیبانی مالکیت حساب را بررسی می‌کند و مراحل و مواردی را که به دلیل الزام قانونی باید نگه داشته شوند توضیح می‌دهد.'
+      : 'Email support from the address registered on your account and state that you want your MoonGate account and associated data deleted. Support verifies account ownership and explains the process and any records that must be retained for legal reasons.'}</p>
+    <p><a href={`mailto:${SUPPORT_EMAIL}?subject=${subject}`}>{fa ? 'ارسال درخواست حذف حساب' : 'Email an account deletion request'}</a></p>
+    <p>{fa
+      ? 'رمز عبور، توکن، کد تأیید یا اطلاعات کامل کارت بانکی را در درخواست نفرستید.'
+      : 'Do not include passwords, tokens, verification codes or full bank card details in your request.'}</p>
+  </div>
+</section>

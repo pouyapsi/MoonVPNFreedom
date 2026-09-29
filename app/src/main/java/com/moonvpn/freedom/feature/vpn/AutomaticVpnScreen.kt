@@ -67,6 +67,7 @@ fun AutomaticVpnScreen(navController: NavController) {
     var report by remember { mutableStateOf<AutomaticConfigReport?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var pending by remember { mutableStateOf<List<XrayCandidate>?>(null) }
+    var showDisclosure by remember { mutableStateOf(false) }
 
     val runOptimization: (List<XrayCandidate>) -> Unit = { candidates ->
         val selectedServer = server
@@ -116,6 +117,25 @@ fun AutomaticVpnScreen(navController: NavController) {
         ActivityResultContracts.RequestPermission()
     ) { requestVpnConsent() }
 
+    if (showDisclosure) {
+        VpnTrafficDisclosureDialog(
+            onAccept = {
+                showDisclosure = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                else requestVpnConsent()
+            },
+            onDecline = {
+                showDisclosure = false
+                pending = null
+                running = false
+                progress = null
+            }
+        )
+    }
+
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()
         .verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -156,18 +176,14 @@ fun AutomaticVpnScreen(navController: NavController) {
                 progress = localText("در حال واردکردن امن کانفیگ‌ها…", "Securely importing configurations…")
                 scope.launch {
                     try {
-                        val raw = SubscriptionSourceLoader.load(source)
+                        val raw = PasarGuardSubscriptionLoader.load(source, server)
                         val candidates = XrayCandidateImporter.import(raw)
                         check(candidates.isNotEmpty()) { "No supported configuration was found." }
                         savedSubscriptions = subscriptionStore.save(source, candidates.first().label)
                         running = false
                         progress = null
                         pending = candidates
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                            PackageManager.PERMISSION_GRANTED) {
-                            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else requestVpnConsent()
+                        showDisclosure = true
                     } catch (error: Throwable) {
                         if (error is CancellationException) throw error
                         errorMessage = error.message ?: "Subscription import failed."

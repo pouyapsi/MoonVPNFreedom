@@ -682,6 +682,52 @@ main {
   color: var(--text-muted);
 }
 
+/* ---------- Search guides ---------- */
+
+.guide-grid {
+  align-items: stretch;
+}
+
+.guide-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.guide-card__link {
+  margin-block-start: auto;
+  padding-block-start: var(--space-3);
+  font-weight: 700;
+}
+
+.section__actions {
+  margin-block-start: var(--space-5);
+}
+
+.breadcrumbs {
+  padding-block-start: var(--space-5);
+}
+
+.breadcrumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-faint);
+  font-size: var(--step--1);
+}
+
+.breadcrumbs li + li::before {
+  content: '/';
+  margin-inline-end: var(--space-2);
+  color: var(--border-strong);
+}
+
+.breadcrumbs a {
+  color: var(--text-muted);
+}
+
 /* ---------- FAQ ---------- */
 
 .faq {
@@ -1010,6 +1056,33 @@ tbody tr:last-child td {
   color: var(--text-muted);
 }
 
+/* ---------- Application screenshots ---------- */
+
+.screenshot-gallery {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  align-items: start;
+}
+
+.screenshot-gallery__item {
+  margin: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.screenshot-gallery__item img {
+  display: block;
+  inline-size: 100%;
+  block-size: auto;
+  max-block-size: 42rem;
+  object-fit: contain;
+  background: var(--bg-deep);
+}
+
 /* ---------- Buy and admin panels ---------- */
 
 /* Radio-driven method chooser: the input is hidden and the label is the target. */
@@ -1102,6 +1175,16 @@ tbody tr:last-child td {
 
 .admin__panel {
   margin-block-start: var(--space-5);
+}
+
+.admin-screenshot {
+  display: block;
+  inline-size: 5rem;
+  block-size: 7rem;
+  object-fit: contain;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) / 2);
+  background: var(--bg-deep);
 }
 
 .row-actions {

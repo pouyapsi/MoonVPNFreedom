@@ -221,7 +221,8 @@ fun DeliveryReportScreen(
                     panelUrl = report.panelUrl,
                     installedInbounds = report.inbounds.map {
                         "${it.protocol.name}:${it.port}"
-                    }
+                    },
+                    subscriptionUrl = report.subscriptionUrl
                 )
                 if (relayRequested) {
                     Toast.makeText(

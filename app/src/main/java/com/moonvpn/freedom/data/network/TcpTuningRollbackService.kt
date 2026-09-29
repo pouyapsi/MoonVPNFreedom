@@ -1,6 +1,7 @@
 package com.moonvpn.freedom.data.network
 
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 
 data class TcpTuningRollbackResult(
     val success: Boolean,
@@ -9,7 +10,7 @@ data class TcpTuningRollbackResult(
 
 class TcpTuningRollbackService(
     private val executor: SshCommandExecutor =
-        SshCommandExecutor()
+        SshCommandExecutor(SshConnectionPurpose.VPN_OPTIMIZATION)
 ) {
 
     suspend fun rollback(

@@ -84,6 +84,9 @@ const t = dictionary(locale);
         <button class="tabs__tab" type="button" role="tab" id="tab-methods" aria-controls="panel-methods" aria-selected="false">
           {t.admin.tabMethods}
         </button>
+        <button class="tabs__tab" type="button" role="tab" id="tab-screenshots" aria-controls="panel-screenshots" aria-selected="false">
+          {t.admin.tabScreenshots}
+        </button>
         <button class="tabs__tab" type="button" role="tab" id="tab-releases" aria-controls="panel-releases" aria-selected="false">
           {t.admin.tabReleases}
         </button>
@@ -115,10 +118,43 @@ const t = dictionary(locale);
             placeholder={t.admin.usersSearchPlaceholder}
           />
           <button class="btn btn--primary btn--small" type="submit">{t.admin.usersSearchCta}</button>
+          <button class="btn btn--ghost btn--small" type="button" id="users-refresh">
+            {t.admin.usersRefresh}
+          </button>
         </form>
+        <div class="field field--inline">
+          <label for="users-page-size">{t.admin.usersPageSize}</label>
+          <select id="users-page-size">
+            <option value="10">10</option>
+            <option value="25" selected>25</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+          <span class="muted" id="users-range" role="status"></span>
+        </div>
+        <p class="muted" id="users-loading" hidden>{t.admin.usersLoading}</p>
         <p class="muted" id="users-empty" hidden>{t.admin.usersEmpty}</p>
         <p class="field__error" id="users-error" role="alert"></p>
         <p class="field__success" id="users-success"></p>
+        <div class="note" id="temporary-password-result" hidden>
+          <h3>{t.admin.temporaryPasswordHeading}</h3>
+          <p>{t.admin.temporaryPasswordLead}</p>
+          <dl class="datalist">
+            <div><dt>{t.admin.colEmail}</dt><dd id="temporary-password-email" class="mono-wrap"></dd></div>
+            <div><dt>{t.admin.colUsername}</dt><dd id="temporary-password-username"></dd></div>
+            <div><dt>{t.account.passwordLabel}</dt><dd><code id="temporary-password-value"></code></dd></div>
+            <div><dt>{t.admin.temporaryPasswordExpires}</dt><dd id="temporary-password-expiry"></dd></div>
+          </dl>
+          <div class="btn-row">
+            <button class="btn btn--primary btn--small" type="button" id="temporary-password-copy">
+              {t.admin.temporaryPasswordCopy}
+            </button>
+            <button class="btn btn--ghost btn--small" type="button" id="temporary-password-dismiss">
+              {t.admin.temporaryPasswordDismiss}
+            </button>
+          </div>
+          <p class="field__success" id="temporary-password-copy-status" role="status"></p>
+        </div>
         <div class="table-wrap" id="users-wrap" hidden>
           <table>
             <caption>{t.admin.tabUsers}</caption>
@@ -130,6 +166,9 @@ const t = dictionary(locale);
                 <th scope="col">{t.admin.colPlan}</th>
                 <th scope="col">{t.admin.colVerified}</th>
                 <th scope="col">{t.admin.colStatus}</th>
+                <th scope="col">{t.admin.colCreated}</th>
+                <th scope="col">{t.admin.colLastLogin}</th>
+                <th scope="col">{t.admin.colPlusExpires}</th>
                 <th scope="col">{t.admin.colTenure}</th>
                 <th scope="col">{t.admin.colOrders}</th>
                 <th scope="col">{t.admin.colActions}</th>
@@ -137,6 +176,14 @@ const t = dictionary(locale);
             </thead>
             <tbody id="users-body"></tbody>
           </table>
+        </div>
+        <div class="btn-row" id="users-pagination" hidden>
+          <button class="btn btn--ghost btn--small" type="button" id="users-previous">
+            {t.admin.usersPrevious}
+          </button>
+          <button class="btn btn--ghost btn--small" type="button" id="users-next">
+            {t.admin.usersNext}
+          </button>
         </div>
       </div>
 
@@ -185,6 +232,51 @@ const t = dictionary(locale);
         <p class="field__error" id="admin-methods-error" role="alert"></p>
         <p class="field__success" id="admin-methods-success"></p>
         <div id="admin-methods-list"></div>
+      </div>
+
+      <!-- Home-page screenshots -->
+      <div class="admin__panel" id="panel-screenshots" role="tabpanel" aria-labelledby="tab-screenshots" hidden>
+        <div class="card account__card">
+          <h2>{t.admin.tabScreenshots}</h2>
+          <p class="muted">{t.admin.screenshotsLead}</p>
+          <form id="screenshot-form" novalidate>
+            <div class="field">
+              <label for="screenshot-alt-fa">{t.admin.screenshotAltFaLabel}</label>
+              <input id="screenshot-alt-fa" name="alt_fa" type="text" maxlength="180" required />
+            </div>
+            <div class="field">
+              <label for="screenshot-alt-en">{t.admin.screenshotAltEnLabel}</label>
+              <input id="screenshot-alt-en" name="alt_en" type="text" maxlength="180" required />
+            </div>
+            <div class="field">
+              <label for="screenshot-order">{t.admin.screenshotOrderLabel}</label>
+              <input id="screenshot-order" name="sort_order" type="number" min="0" max="10000" step="1" value="0" />
+            </div>
+            <div class="field">
+              <label for="screenshot-file">{t.admin.screenshotFileLabel}</label>
+              <input id="screenshot-file" name="file" type="file" accept="image/png,image/jpeg,image/webp" required />
+            </div>
+            <button class="btn btn--primary" type="submit" id="screenshot-submit">
+              {t.admin.screenshotUploadCta}
+            </button>
+            <p class="field__error field__error--form" id="screenshot-error" role="alert"></p>
+            <p class="field__success" id="screenshot-success"></p>
+          </form>
+        </div>
+        <p class="muted" id="screenshots-empty" hidden>{t.admin.screenshotsEmpty}</p>
+        <div class="table-wrap" id="screenshots-wrap" hidden>
+          <table>
+            <caption>{t.admin.tabScreenshots}</caption>
+            <thead><tr>
+              <th scope="col">{t.admin.colPreview}</th>
+              <th scope="col">{t.admin.colDescription}</th>
+              <th scope="col">{t.admin.colOrder}</th>
+              <th scope="col">{t.admin.colPublished}</th>
+              <th scope="col">{t.admin.colActions}</th>
+            </tr></thead>
+            <tbody id="screenshots-body"></tbody>
+          </table>
+        </div>
       </div>
 
       <!-- Releases -->
@@ -269,14 +361,18 @@ const t = dictionary(locale);
   import {
     ApiError,
     adminDeleteUser,
+    adminDeleteScreenshot,
+    adminCreateTemporaryPassword,
     adminOrders,
     adminPaymentMethods,
     adminReleases,
+    adminScreenshots,
     adminReviewOrder,
     adminStats,
     adminUpdatePaymentMethod,
     adminUpdateUser,
     adminUploadRelease,
+    adminUploadScreenshot,
     adminUsers,
     login,
     setToken,
@@ -284,6 +380,7 @@ const t = dictionary(locale);
     type AdminPaymentMethod,
     type AdminUser,
     type ReleaseInfo,
+    type ScreenshotInfo,
   } from '../lib/api';
   import { validateIdentifier, validatePassword } from '../lib/validation';
 
@@ -365,6 +462,7 @@ const t = dictionary(locale);
       { tab: 'tab-users', panel: 'panel-users', load: () => void loadUsers() },
       { tab: 'tab-orders', panel: 'panel-orders', load: () => void loadOrders() },
       { tab: 'tab-methods', panel: 'panel-methods', load: () => void loadMethods() },
+      { tab: 'tab-screenshots', panel: 'panel-screenshots', load: () => void loadScreenshots() },
       { tab: 'tab-releases', panel: 'panel-releases', load: () => void loadReleases() },
     ];
 
@@ -459,6 +557,34 @@ const t = dictionary(locale);
 
       wrap.append(roleButton, blockButton, plusButton);
 
+      if (user.role === 'user') {
+        const passwordButton = smallButton(a.actionTemporaryPassword);
+        passwordButton.addEventListener('click', () => {
+          if (!window.confirm(a.temporaryPasswordConfirm)) return;
+          void (async () => {
+            setMessage('users-error', '');
+            setMessage('users-success', '');
+            try {
+              const result = await adminCreateTemporaryPassword(user.id);
+              setMessage('temporary-password-email', result.email);
+              setMessage('temporary-password-username', result.username);
+              setMessage('temporary-password-value', result.temporary_password);
+              setMessage('temporary-password-expiry', date(result.expires_at));
+              setMessage('temporary-password-copy-status', '');
+              const panel = el('temporary-password-result');
+              if (panel) {
+                panel.hidden = false;
+                panel.scrollIntoView({ block: 'nearest' });
+              }
+              await loadUsers();
+            } catch (error) {
+              setMessage('users-error', apiMessage(error));
+            }
+          })();
+        });
+        wrap.append(passwordButton);
+      }
+
       if (!user.verified) {
         const verifyButton = smallButton(a.actionVerify);
         verifyButton.addEventListener('click', () =>
@@ -478,19 +604,37 @@ const t = dictionary(locale);
       return container;
     };
 
-    async function loadUsers() {
+    let usersOffset = 0;
+    let usersRequest = 0;
+
+    async function loadUsers(resetPage = false) {
+      if (resetPage) usersOffset = 0;
+      const requestId = ++usersRequest;
       setMessage('users-error', '');
       const search = el<HTMLInputElement>('users-search')?.value ?? '';
+      const limit = Number(el<HTMLSelectElement>('users-page-size')?.value ?? '25');
       const body = el<HTMLTableSectionElement>('users-body');
       const wrap = el('users-wrap');
       const empty = el('users-empty');
+      const loading = el('users-loading');
+      const pagination = el('users-pagination');
       if (!body) return;
+      if (loading) loading.hidden = false;
+      if (empty) empty.hidden = true;
       try {
-        const users = await adminUsers(search.trim());
+        const users = await adminUsers(search.trim(), limit, usersOffset);
+        if (requestId !== usersRequest) return;
         body.replaceChildren();
         if (users.length === 0) {
+          if (usersOffset > 0) {
+            usersOffset = Math.max(0, usersOffset - limit);
+            void loadUsers();
+            return;
+          }
           if (empty) empty.hidden = false;
           if (wrap) wrap.hidden = true;
+          if (pagination) pagination.hidden = true;
+          setMessage('users-range', '');
           return;
         }
         if (empty) empty.hidden = true;
@@ -501,7 +645,7 @@ const t = dictionary(locale);
           row.append(
             email,
             cell(user.username),
-            cell(user.role === 'admin' ? a.actionMakeAdmin : ''),
+            cell(user.role === 'admin' ? a.roleAdmin : a.roleUser),
             cell(user.plan === 'plus' ? 'Plus' : 'Free'),
           );
           row.append(pill(user.verified ? a.yes : a.no, user.verified ? 'ok' : 'warn'));
@@ -509,6 +653,9 @@ const t = dictionary(locale);
             pill(user.disabled ? a.statusBlocked : a.statusActive, user.disabled ? 'bad' : 'ok'),
           );
           row.append(
+            cell(date(user.created_at)),
+            cell(date(user.last_login_at)),
+            cell(date(user.plus_expires_at)),
             cell(`${user.plus_tenure_days.toLocaleString(locale)}`),
             cell(user.orders.toLocaleString(locale)),
             userActions(user),
@@ -516,14 +663,63 @@ const t = dictionary(locale);
           body.append(row);
         }
         if (wrap) wrap.hidden = false;
+        if (pagination) pagination.hidden = false;
+        const previous = el<HTMLButtonElement>('users-previous');
+        const next = el<HTMLButtonElement>('users-next');
+        if (previous) previous.disabled = usersOffset === 0;
+        if (next) next.disabled = users.length < limit;
+        const start = usersOffset + 1;
+        const end = usersOffset + users.length;
+        setMessage('users-range', `${a.usersRange} ${start.toLocaleString(locale)}–${end.toLocaleString(locale)}`);
       } catch (error) {
+        if (requestId !== usersRequest) return;
+        if (wrap) wrap.hidden = true;
+        if (pagination) pagination.hidden = true;
         setMessage('users-error', apiMessage(error));
+      } finally {
+        if (requestId === usersRequest && loading) loading.hidden = true;
       }
     }
 
     el<HTMLFormElement>('users-search-form')?.addEventListener('submit', (event) => {
       event.preventDefault();
+      void loadUsers(true);
+    });
+
+    el('users-refresh')?.addEventListener('click', () => void loadUsers());
+    el('users-page-size')?.addEventListener('change', () => void loadUsers(true));
+    el('users-previous')?.addEventListener('click', () => {
+      const limit = Number(el<HTMLSelectElement>('users-page-size')?.value ?? '25');
+      usersOffset = Math.max(0, usersOffset - limit);
       void loadUsers();
+    });
+    el('users-next')?.addEventListener('click', () => {
+      const limit = Number(el<HTMLSelectElement>('users-page-size')?.value ?? '25');
+      usersOffset += limit;
+      void loadUsers();
+    });
+
+    el('temporary-password-copy')?.addEventListener('click', async () => {
+      const password = el('temporary-password-value')?.textContent ?? '';
+      if (!password) return;
+      try {
+        await navigator.clipboard.writeText(password);
+        setMessage('temporary-password-copy-status', a.temporaryPasswordCopied);
+      } catch {
+        setMessage('users-error', s.errors.unexpected);
+      }
+    });
+
+    el('temporary-password-dismiss')?.addEventListener('click', () => {
+      for (const id of [
+        'temporary-password-email',
+        'temporary-password-username',
+        'temporary-password-value',
+        'temporary-password-expiry',
+        'temporary-password-copy-status',
+      ]) setMessage(id, '');
+      const panel = el('temporary-password-result');
+      if (panel) panel.hidden = true;
     });
 
     /* ---------- Orders ---------- */
@@ -720,6 +916,114 @@ const t = dictionary(locale);
         setMessage('admin-methods-error', apiMessage(error));
       }
     }
+
+    /* ---------- Home-page screenshots ---------- */
+
+    const renderScreenshots = (screenshots: ScreenshotInfo[]) => {
+      const body = el<HTMLTableSectionElement>('screenshots-body');
+      const wrap = el('screenshots-wrap');
+      const empty = el('screenshots-empty');
+      if (!body) return;
+      body.replaceChildren();
+      if (screenshots.length === 0) {
+        if (empty) empty.hidden = false;
+        if (wrap) wrap.hidden = true;
+        return;
+      }
+      if (empty) empty.hidden = true;
+      for (const screenshot of screenshots) {
+        const row = document.createElement('tr');
+        const preview = document.createElement('td');
+        const image = document.createElement('img');
+        image.className = 'admin-screenshot';
+        image.src = screenshot.image_url;
+        image.alt = locale === 'en-US' ? screenshot.alt_en : screenshot.alt_fa;
+        image.loading = 'lazy';
+        preview.append(image);
+
+        const actions = document.createElement('td');
+        const remove = smallButton(a.screenshotDelete, true);
+        remove.addEventListener('click', () => {
+          if (!window.confirm(a.screenshotDeleteConfirm)) return;
+          void (async () => {
+            setMessage('screenshot-error', '');
+            setMessage('screenshot-success', '');
+            try {
+              await adminDeleteScreenshot(screenshot.id);
+              await loadScreenshots();
+            } catch (error) {
+              setMessage('screenshot-error', apiMessage(error));
+            }
+          })();
+        });
+        actions.append(remove);
+        row.append(
+          preview,
+          cell(locale === 'en-US' ? screenshot.alt_en : screenshot.alt_fa, true),
+          cell(screenshot.sort_order.toLocaleString(locale)),
+          cell(date(screenshot.uploaded_at)),
+          actions,
+        );
+        body.append(row);
+      }
+      if (wrap) wrap.hidden = false;
+    };
+
+    async function loadScreenshots() {
+      try {
+        renderScreenshots(await adminScreenshots());
+      } catch (error) {
+        setMessage('screenshot-error', apiMessage(error));
+      }
+    }
+
+    el<HTMLFormElement>('screenshot-form')?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setMessage('screenshot-error', '');
+      setMessage('screenshot-success', '');
+      const altFa = (el<HTMLInputElement>('screenshot-alt-fa')?.value ?? '').trim();
+      const altEn = (el<HTMLInputElement>('screenshot-alt-en')?.value ?? '').trim();
+      const order = Number(el<HTMLInputElement>('screenshot-order')?.value ?? '0');
+      const fileInput = el<HTMLInputElement>('screenshot-file');
+      const file = fileInput?.files?.[0];
+      if (!altFa || !altEn || !file) {
+        setMessage('screenshot-error', a.screenshotRequired);
+        return;
+      }
+      const supported = ['image/png', 'image/jpeg', 'image/webp'];
+      if (!supported.includes(file.type)) {
+        setMessage('screenshot-error', a.screenshotInvalid);
+        return;
+      }
+      if (file.size > 8 * 1024 * 1024) {
+        setMessage('screenshot-error', a.screenshotTooLarge);
+        return;
+      }
+      const form = new FormData();
+      form.set('alt_fa', altFa);
+      form.set('alt_en', altEn);
+      form.set('sort_order', String(Number.isSafeInteger(order) && order >= 0 ? order : 0));
+      form.set('file', file, file.name);
+      const button = el<HTMLButtonElement>('screenshot-submit');
+      if (button) {
+        button.disabled = true;
+        button.textContent = a.screenshotUploading;
+      }
+      try {
+        await adminUploadScreenshot(form);
+        setMessage('screenshot-success', a.screenshotUploaded);
+        if (fileInput) fileInput.value = '';
+        await loadScreenshots();
+      } catch (error) {
+        const tooLarge = error instanceof ApiError && error.status === 413;
+        setMessage('screenshot-error', tooLarge ? a.screenshotTooLarge : apiMessage(error));
+      } finally {
+        if (button) {
+          button.disabled = false;
+          button.textContent = a.screenshotUploadCta;
+        }
+      }
+    });
 
     /* ---------- Releases ---------- */
 

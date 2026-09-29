@@ -1,0 +1,42 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import GuidesView from '../../views/GuidesView.astro';
+import { guideBundle } from '../../data/guides';
+import { SITE_ORIGIN } from '../../data/site';
+
+const bundle = guideBundle('en');
+const structuredData = [
+  {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    name: bundle.ui.heading,
+    description: bundle.ui.description,
+    url: `${SITE_ORIGIN}/en/guides`,
+    inLanguage: 'en',
+    isPartOf: { '@type': 'WebSite', name: 'MoonGate', url: SITE_ORIGIN },
+  },
+  {
+    '@context': 'https://schema.org',
+    '@type': 'BreadcrumbList',
+    itemListElement: [
+      { '@type': 'ListItem', position: 1, name: bundle.ui.breadcrumbHome, item: `${SITE_ORIGIN}/en` },
+      {
+        '@type': 'ListItem',
+        position: 2,
+        name: bundle.ui.breadcrumbGuides,
+        item: `${SITE_ORIGIN}/en/guides`,
+      },
+    ],
+  },
+];
+---
+
+<BaseLayout
+  locale="en"
+  slug="guides"
+  title={bundle.ui.title}
+  description={bundle.ui.description}
+  structuredData={structuredData}
+>
+  <GuidesView locale="en" />
+</BaseLayout>

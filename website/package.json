@@ -14,6 +14,7 @@
     "prebuild": "npm run fonts",
     "build": "astro build",
     "preview": "astro preview --port 4321",
+    "preview:cloudflare": "wrangler pages dev dist",
     "check": "astro check",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
@@ -21,16 +22,17 @@
     "test": "npm run check && npm run test:unit && npm run build && npm run test:links && npm run test:e2e"
   },
   "dependencies": {
-    "astro": "7.2.9",
-    "@astrojs/sitemap": "3.7.3"
+    "@astrojs/sitemap": "3.7.3",
+    "astro": "7.2.9"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.10",
-    "typescript": "5.9.3",
-    "vitest": "4.1.11",
-    "@playwright/test": "1.62.1",
     "@axe-core/playwright": "4.13.0",
+    "@playwright/test": "1.62.1",
     "linkinator": "8.0.4",
-    "vazirmatn": "33.0.3"
+    "typescript": "5.9.3",
+    "vazirmatn": "33.0.3",
+    "vitest": "4.1.11",
+    "wrangler": "^4.131.2"
   }
 }

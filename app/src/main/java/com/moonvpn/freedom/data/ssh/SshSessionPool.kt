@@ -12,10 +12,11 @@ object SshSessionPool {
         password: String,
         host: String,
         port: Int,
-        timeoutMillis: Int
+        timeoutMillis: Int,
+        purpose: SshConnectionPurpose = SshConnectionPurpose.SERVER_MANAGEMENT
     ): Session {
         val normalizedHost = host.trim()
-        val key = key(username, password, normalizedHost, port)
+        val key = key(username, password, normalizedHost, port, purpose)
         sessions[key]?.takeIf { it.isConnected && it.isHealthy() }?.let { return it }
         sessions.remove(key)?.let { runCatching { it.disconnect() } }
 
@@ -26,7 +27,8 @@ object SshSessionPool {
             port = port,
             timeoutMillis = timeoutMillis,
             serverAliveIntervalMillis = 5_000,
-            serverAliveCountMax = 12
+            serverAliveCountMax = 12,
+            purpose = purpose
         ).also { session ->
             sessions[key] = session
         }
@@ -45,8 +47,13 @@ object SshSessionPool {
         sessions.clear()
     }
 
-    private fun key(username: String, password: String, host: String, port: Int): String =
-        "${username}@${host}:${port}#${passwordFingerprint(password)}"
+    private fun key(
+        username: String,
+        password: String,
+        host: String,
+        port: Int,
+        purpose: SshConnectionPurpose
+    ): String = "${purpose.name}:${username}@${host}:${port}#${passwordFingerprint(password)}"
 
     private fun passwordFingerprint(password: String): String =
         MessageDigest.getInstance("SHA-256")

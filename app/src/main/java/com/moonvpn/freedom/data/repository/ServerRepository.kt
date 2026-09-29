@@ -24,6 +24,7 @@ object ServerRepository {
     private var savedServers: List<ServerInfo> = emptyList()
     private var context: Context? = null
     private var blankNextSetup = false
+    private var syncListener: ((ServerSyncEvent) -> Unit)? = null
 
     fun initialize(value: Context) {
         context = value.applicationContext
@@ -55,6 +56,17 @@ object ServerRepository {
 
     fun listServers(): List<ServerInfo> = savedServers
 
+    internal fun setSyncListener(listener: (ServerSyncEvent) -> Unit) {
+        syncListener = listener
+    }
+
+    internal fun replaceFromAccount(values: List<ServerInfo>) {
+        savedServers = values
+        server = server?.let { selected -> values.firstOrNull { it.id == selected.id } ?: selected }
+        server?.let(::persist)
+        persistServerList()
+    }
+
     fun selectServer(id: String): ServerInfo? = savedServers.firstOrNull { it.id == id }
         ?.also {
             blankNextSetup = false
@@ -66,13 +78,15 @@ object ServerRepository {
         panelName: String,
         panelUrl: String,
         installedInbounds: List<String>,
-        displayName: String = ""
+        displayName: String = "",
+        subscriptionUrl: String = server?.subscriptionUrl.orEmpty()
     ): ServerInfo {
         val current = checkNotNull(server) { "No server is available to save." }
         val candidate = current.copy(
             name = displayName.trim().ifBlank { current.name.ifBlank { current.domain.ifBlank { current.ip } } },
             panelName = panelName,
             panelUrl = panelUrl,
+            subscriptionUrl = subscriptionUrl.trim(),
             installedInbounds = installedInbounds.distinct()
         )
         val update = upsertSavedServer(savedServers, candidate)
@@ -81,6 +95,7 @@ object ServerRepository {
         server = saved
         persist(saved)
         persistServerList()
+        notifyUpsert(saved)
         return saved
     }
 
@@ -98,6 +113,7 @@ object ServerRepository {
             server = null
             preferences()?.edit()?.remove(IV)?.remove(PAYLOAD)?.apply()
         }
+        if (removed != null) syncListener?.invoke(ServerSyncEvent.Deleted(id))
     }
 
     fun updateSavedServer(
@@ -111,11 +127,11 @@ object ServerRepository {
         }
         val normalizedDomain = domain.trim().lowercase()
         val oldHost = existing.domain.trim().lowercase()
-        val updatedPanelUrl = when {
-            existing.panelUrl.isBlank() || normalizedDomain.isBlank() -> existing.panelUrl
-            oldHost.isNotBlank() -> existing.panelUrl.replaceFirst(oldHost, normalizedDomain, ignoreCase = true)
+        fun replaceDomain(url: String): String = when {
+            url.isBlank() || normalizedDomain.isBlank() -> url
+            oldHost.isNotBlank() -> url.replaceFirst(oldHost, normalizedDomain, ignoreCase = true)
             else -> runCatching {
-                val old = URI(existing.panelUrl)
+                val old = URI(url)
                 URI(
                     old.scheme ?: "https",
                     old.userInfo,
@@ -125,12 +141,16 @@ object ServerRepository {
                     old.query,
                     old.fragment
                 ).toString()
-            }.getOrDefault(existing.panelUrl)
+            }.getOrDefault(url)
         }
         val updated = existing.copy(
             name = displayName.trim().ifBlank { existing.name },
             domain = normalizedDomain,
-            panelUrl = updatedPanelUrl,
+            directDomain = existing.directDomain.takeUnless {
+                it.equals(oldHost, ignoreCase = true)
+            } ?: normalizedDomain,
+            panelUrl = replaceDomain(existing.panelUrl),
+            subscriptionUrl = replaceDomain(existing.subscriptionUrl),
             installedInbounds = installedInbounds.filter(String::isNotBlank).distinct()
         )
         savedServers = savedServers.map { if (it.id == id) updated else it }
@@ -139,6 +159,7 @@ object ServerRepository {
             persist(updated)
         }
         persistServerList()
+        notifyUpsert(updated)
         return updated
     }
 
@@ -198,6 +219,7 @@ object ServerRepository {
             parentServerId = savedMain.id,
             panelName = "",
             panelUrl = "",
+            subscriptionUrl = "",
             installedInbounds = emptyList()
         )
         val relayUpdate = upsertSavedServer(mainUpdate.servers, relayCandidate)
@@ -205,7 +227,47 @@ object ServerRepository {
         server = savedMain
         persist(savedMain)
         persistServerList()
+        notifyUpsert(savedMain, relayUpdate.saved)
         return relayUpdate.saved
+    }
+
+    fun updateDomainRoutes(
+        id: String,
+        directDomains: List<String>,
+        relayDomains: List<String>
+    ): ServerInfo {
+        val existing = checkNotNull(savedServers.firstOrNull { it.id == id }) {
+            "Saved server was not found."
+        }
+        val updated = existing.copy(
+            directDomains = directDomains.map(::normalizeDomain).filter(String::isNotBlank).distinct(),
+            relayDomains = relayDomains.map(::normalizeDomain).filter(String::isNotBlank).distinct()
+        )
+        savedServers = savedServers.map { if (it.id == id) updated else it }
+        if (server?.id == id) {
+            server = updated
+            persist(updated)
+        }
+        persistServerList()
+        notifyUpsert(updated)
+        return updated
+    }
+
+    fun updateRelayForwardedPorts(id: String, ports: Collection<Int>): ServerInfo {
+        val existing = checkNotNull(savedServers.firstOrNull { it.id == id }) {
+            "Saved server was not found."
+        }
+        val updated = existing.copy(
+            relayForwardedPorts = ports.filter { it in 1..65535 }.distinct().sorted()
+        )
+        savedServers = savedServers.map { if (it.id == id) updated else it }
+        if (server?.id == id) {
+            server = updated
+            persist(updated)
+        }
+        persistServerList()
+        notifyUpsert(updated)
+        return updated
     }
 
     fun disableRelay() {
@@ -215,7 +277,9 @@ object ServerRepository {
             relayUsername = "",
             relayPassword = "",
             relayPort = 22,
-            relayReady = false
+            relayReady = false,
+            relayDomains = emptyList(),
+            relayForwardedPorts = emptyList()
         )?.let(::saveServer)
     }
 
@@ -224,6 +288,7 @@ object ServerRepository {
         val cleaned = current.copy(
             panelName = "",
             panelUrl = "",
+            subscriptionUrl = "",
             installedInbounds = emptyList(),
             hasRelay = false,
             relayIp = "",
@@ -239,6 +304,7 @@ object ServerRepository {
                 if (saved.id == current.id) cleaned else saved
             }
             persistServerList()
+            notifyUpsert(cleaned)
         }
     }
 
@@ -258,6 +324,10 @@ object ServerRepository {
     }
 
     private fun preferences() = context?.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+
+    private fun notifyUpsert(vararg servers: ServerInfo) {
+        syncListener?.invoke(ServerSyncEvent.Upsert(servers.toList()))
+    }
 
     private fun persist(value: ServerInfo) {
         val preferences = preferences() ?: return
@@ -358,7 +428,11 @@ object ServerRepository {
         .put("relayReady", relayReady).put("isRelayServer", isRelayServer)
         .put("parentServerId", parentServerId)
         .put("panelName", panelName).put("panelUrl", panelUrl)
+        .put("subscriptionUrl", subscriptionUrl)
         .put("installedInbounds", JSONArray(installedInbounds))
+        .put("directDomains", JSONArray(directDomains))
+        .put("relayDomains", JSONArray(relayDomains))
+        .put("relayForwardedPorts", JSONArray(relayForwardedPorts))
 
     private fun JSONObject.toServerInfo() = ServerInfo(
         id = optString("id"), name = optString("name"),
@@ -375,11 +449,30 @@ object ServerRepository {
         relayPort = optInt("relayPort", 22), relayReady = optBoolean("relayReady"),
         isRelayServer = optBoolean("isRelayServer"), parentServerId = optString("parentServerId"),
         panelName = optString("panelName"),
-        panelUrl = optString("panelUrl"), installedInbounds = buildList {
+        panelUrl = optString("panelUrl"), subscriptionUrl = optString("subscriptionUrl"),
+        installedInbounds = buildList {
             val values = optJSONArray("installedInbounds") ?: JSONArray()
             for (index in 0 until values.length()) add(values.optString(index))
-        }.filter(String::isNotBlank)
+        }.filter(String::isNotBlank),
+        directDomains = stringList("directDomains"),
+        relayDomains = stringList("relayDomains"),
+        relayForwardedPorts = intList("relayForwardedPorts")
     )
+
+    private fun JSONObject.stringList(name: String): List<String> = buildList {
+        val values = optJSONArray(name) ?: JSONArray()
+        for (index in 0 until values.length()) add(values.optString(index))
+    }.filter(String::isNotBlank).distinct()
+
+    private fun JSONObject.intList(name: String): List<Int> = buildList {
+        val values = optJSONArray(name) ?: JSONArray()
+        for (index in 0 until values.length()) {
+            values.optInt(index).takeIf { it in 1..65535 }?.let(::add)
+        }
+    }.distinct()
+
+    private fun normalizeDomain(value: String): String =
+        value.trim().trimEnd('.').lowercase()
 
     private const val PREFERENCES = "moonvpn_secure_server"
     private const val KEY_ALIAS = "moonvpn_server_credentials_v1"

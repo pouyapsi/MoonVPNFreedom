@@ -7,7 +7,6 @@ object Constants {
     const val PLUS_PRICE_TON = 4.0
     const val VPS_PRICE_USD = 20.0
     const val VPS_PRICE_USDT = 20.0
-    const val DOMAIN_PRICE_USD = 6.0
 
     const val TON_WALLET_ADDRESS =
         "UQDkEMtTVrL9RjaWEdANbp3cSVqLhKFcGRrUPOOuDa2YYk9u"

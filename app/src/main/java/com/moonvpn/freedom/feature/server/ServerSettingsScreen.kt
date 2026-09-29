@@ -12,6 +12,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -47,11 +48,20 @@ fun ServerSettingsScreen(navController: NavController) {
     val uriHandler = LocalUriHandler.current
     val scope = rememberCoroutineScope()
     val applyService = remember { ServerSettingsApplyService() }
+    val domainRoutesService = remember { ServerDomainRoutesService() }
     var name by remember(server.id) { mutableStateOf(server.name) }
     var domain by remember(server.id) { mutableStateOf(server.domain) }
     var inboundRecords by remember(server.id) { mutableStateOf(server.installedInbounds.toSet()) }
     var message by remember(server.id) { mutableStateOf<String?>(null) }
     var applying by remember(server.id) { mutableStateOf(false) }
+    var domainRoutesApplying by remember(server.id) { mutableStateOf(false) }
+    var domainRouteMessage by remember(server.id) { mutableStateOf<String?>(null) }
+    var directDomainsText by remember(server.id) {
+        mutableStateOf(server.directDomains.joinToString("\n"))
+    }
+    var relayDomainsText by remember(server.id) {
+        mutableStateOf(server.relayDomains.joinToString("\n"))
+    }
     val panel = remember(server.panelName) {
         runCatching { PanelType.valueOf(server.panelName) }.getOrNull()
     }
@@ -62,6 +72,7 @@ fun ServerSettingsScreen(navController: NavController) {
             }.getOrNull()
         }
         (panel?.let { PanelCapabilityMatrix.forPanel(it).protocols }.orEmpty() + recorded)
+            .filterNot { it == TunnelProtocol.WIREGUARD }
             .toList()
     }
 
@@ -70,13 +81,13 @@ fun ServerSettingsScreen(navController: NavController) {
             navController.navigate(Routes.SavedServers) { launchSingleTop = true }
         }
     }
-    BackHandler { if (!applying) goBack() }
+    BackHandler { if (!applying && !domainRoutesApplying) goBack() }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (!applying) WizardBackButton(::goBack)
+        if (!applying && !domainRoutesApplying) WizardBackButton(::goBack)
         Text(
             localText("تنظیمات سرور", "Server settings", "Настройки сервера", "服务器设置"),
             style = MaterialTheme.typography.headlineSmall
@@ -115,6 +126,94 @@ fun ServerSettingsScreen(navController: NavController) {
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(localText("باز کردن پنل", "Open panel", "Открыть панель", "打开面板"))
+            }
+        }
+
+        if (panel == PanelType.THREE_X_UI && !server.isRelayServer) {
+            Text(
+                localText(
+                    "دامنه‌های اضافی مسیرها",
+                    "Additional route domains",
+                    "Дополнительные домены маршрутов",
+                    "其他路由域名"
+                ),
+                style = MaterialTheme.typography.titleMedium
+            )
+            Text(localText(
+                "هر دامنه را در یک خط وارد کنید. دامنه مستقیم باید به IP سرور اصلی و دامنه Relay باید به IP ریلی اشاره کند. TLS/SNI امن پنل تغییر نمی‌کند.",
+                "Enter one domain per line. Direct domains must point to the main server IP and Relay domains to the Relay IP. The panel's secure TLS/SNI identity is unchanged.",
+                "Укажите по одному домену в строке. Прямые домены должны указывать на основной сервер, а Relay-домены — на Relay.",
+                "每行输入一个域名。直连域名须指向主服务器 IP，中继域名须指向中继 IP。"
+            ))
+            OutlinedTextField(
+                value = directDomainsText,
+                onValueChange = { directDomainsText = it; domainRouteMessage = null },
+                label = { Text(localText("دامنه‌های مستقیم", "Direct domains")) },
+                minLines = 2,
+                enabled = !domainRoutesApplying,
+                modifier = Modifier.fillMaxWidth()
+            )
+            if (server.hasRelay) {
+                OutlinedTextField(
+                    value = relayDomainsText,
+                    onValueChange = { relayDomainsText = it; domainRouteMessage = null },
+                    label = { Text(localText("دامنه‌های Relay", "Relay domains")) },
+                    minLines = 2,
+                    enabled = !domainRoutesApplying,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            OutlinedButton(
+                enabled = !applying && !domainRoutesApplying,
+                onClick = {
+                    val directRoutes = parseDomains(directDomainsText)
+                    val relayRoutes = if (server.hasRelay) parseDomains(relayDomainsText) else emptyList()
+                    domainRoutesApplying = true
+                    domainRouteMessage = localText(
+                        "اتصال SSH برقرار می‌شود؛ سپس DNS و مسیرهای دامنه بررسی می‌شوند. این کار ممکن است تا چند دقیقه طول بکشد…",
+                        "Connecting over SSH, then checking DNS and domain routes. This can take a few minutes…"
+                    )
+                    scope.launch {
+                        try {
+                            val result = domainRoutesService.apply(server, directRoutes, relayRoutes)
+                            if (result.success) {
+                                ServerRepository.updateDomainRoutes(
+                                    server.id,
+                                    result.topology.orEmpty(ServerDomainRole.DIRECT),
+                                    result.topology.orEmpty(ServerDomainRole.RELAY)
+                                )
+                                domainRouteMessage = localText(
+                                    "دامنه‌های مستقیم و Relay روی 3x-ui اعمال و بررسی شدند.",
+                                    "Direct and Relay domains were applied and verified on 3x-ui."
+                                )
+                            } else {
+                                domainRouteMessage = result.message
+                            }
+                        } catch (error: kotlinx.coroutines.CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            domainRouteMessage = error.message ?: "Applying route domains failed."
+                        } finally {
+                            domainRoutesApplying = false
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(localText(
+                    if (domainRoutesApplying) "در حال بررسی و اعمال دامنه‌ها…" else "اعمال و بررسی دامنه‌های مسیر",
+                    if (domainRoutesApplying) "Checking and applying route domains…" else "Apply and verify route domains"
+                ))
+            }
+            if (domainRoutesApplying) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+            domainRouteMessage?.let { status ->
+                Text(
+                    status,
+                    color = if (domainRoutesApplying) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.secondary
+                )
             }
         }
 
@@ -222,7 +321,7 @@ fun ServerSettingsScreen(navController: NavController) {
                     }
                 }
             },
-            enabled = !applying,
+            enabled = !applying && !domainRoutesApplying,
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(localText(
@@ -237,3 +336,14 @@ fun ServerSettingsScreen(navController: NavController) {
 
 private val DOMAIN_REGEX =
     Regex("^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$")
+
+private fun parseDomains(value: String): List<String> = value
+    .split('\n', ',', '،', ';')
+    .map { it.trim().trimEnd('.').lowercase() }
+    .filter(String::isNotBlank)
+    .distinct()
+
+private fun ServerDomainTopology?.orEmpty(role: ServerDomainRole): List<String> = when (role) {
+    ServerDomainRole.DIRECT -> this?.direct.orEmpty().map(ServerDomainEndpoint::domain)
+    ServerDomainRole.RELAY -> this?.relay.orEmpty().map(ServerDomainEndpoint::domain)
+}

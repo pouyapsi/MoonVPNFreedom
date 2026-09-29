@@ -17,8 +17,9 @@ data class ServerSettingsApplyResult(
 )
 
 /** Applies settings through the panel's supported server-side interface. */
-class ServerSettingsApplyService(
-    private val executor: SshCommandExecutor = SshCommandExecutor()
+class ServerSettingsApplyService internal constructor(
+    private val executor: SshCommandExecutor = SshCommandExecutor(),
+    private val domainUpdater: PanelDomainUpdateService = PanelDomainUpdateService()
 ) {
     suspend fun apply(
         server: ServerInfo,
@@ -30,6 +31,24 @@ class ServerSettingsApplyService(
         val normalizedDomain = newDomain.trim().lowercase()
         if (!DOMAIN_REGEX.matches(normalizedDomain)) {
             return ServerSettingsApplyResult(false, "Enter a valid domain.")
+        }
+        val domainChanged = !normalizedDomain.equals(server.domain.trim(), ignoreCase = true)
+        val inboundChanged = requestedInboundRecords != server.installedInbounds.toSet()
+        if (domainChanged && inboundChanged) {
+            return ServerSettingsApplyResult(
+                false,
+                "Change the domain first, then apply inbound changes in a separate operation. Nothing was changed."
+            )
+        }
+        if (domainChanged) {
+            return domainUpdater.apply(panel, server, normalizedDomain)
+        }
+        if (!inboundChanged) {
+            return ServerSettingsApplyResult(
+                true,
+                "No server-side domain or inbound change was required.",
+                server.installedInbounds
+            )
         }
         return when (panel) {
             PanelType.HIDDIFY -> applyHiddify(
@@ -68,6 +87,11 @@ class ServerSettingsApplyService(
         }
         if (requestedInbounds.isEmpty()) {
             return ServerSettingsApplyResult(false, "Select at least one inbound.")
+        }
+        if (panel == PanelType.THREE_X_UI) {
+            return ThreeXUiSettingsUpdater().apply(
+                server.toConnectionInfo().copy(domain = newDomain), requestedInbounds
+            )
         }
         val adapter = PanelInstallerRegistry.adapterFor(panel)
             ?: return ServerSettingsApplyResult(false, "The selected panel adapter is not available.")

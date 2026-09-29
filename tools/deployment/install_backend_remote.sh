@@ -61,32 +61,20 @@ install -d -m 0755 /var/www/moongate/releases "$site_release"
 cp -a "$stage/website-dist/." "$site_release/"
 ln -s "$site_release" /var/www/moongate/current.next
 mv -Tf /var/www/moongate/current.next /var/www/moongate/current
-install -d -m 0755 /var/www/acme/.well-known/acme-challenge
-
 install -m 0644 "$stage/deploy/moongate-backend-release.service" /etc/systemd/system/moongate-backend.service
 systemctl daemon-reload
 
 if ! test -f "/etc/letsencrypt/live/$domain/fullchain.pem"; then
-  cat > /etc/nginx/sites-available/moongate-bootstrap <<NGINX
-server {
-    listen 80;
-    listen [::]:80;
-    server_name $domain;
-    root /var/www/moongate/current;
-    location /.well-known/acme-challenge/ { root /var/www/acme; try_files \$uri =404; }
-    location / { try_files \$uri \$uri.html \$uri/index.html /404.html; }
-}
-NGINX
-  ln -sfn /etc/nginx/sites-available/moongate-bootstrap /etc/nginx/sites-enabled/moongate-bootstrap
-  nginx -t
-  systemctl enable --now nginx
-  systemctl reload nginx
-  certbot certonly --webroot -w /var/www/acme -d "$domain" --non-interactive --agree-tos --email "$cert_email"
+  if ss -lntH 'sport = :80' 2>/dev/null | grep -q .; then
+    echo 'Port 80 must remain free; certificate bootstrap stopped.' >&2
+    exit 1
+  fi
+  certbot certonly --standalone -d "$domain" --non-interactive --agree-tos --email "$cert_email"
 fi
 
 install -m 0644 "$stage/deploy/nginx-moongate.conf" /etc/nginx/sites-available/moongate
 ln -sfn /etc/nginx/sites-available/moongate /etc/nginx/sites-enabled/moongate
-rm -f /etc/nginx/sites-enabled/moongate-bootstrap
+rm -f /etc/nginx/sites-enabled/moongate-bootstrap /etc/nginx/sites-available/moongate-bootstrap
 nginx -t
 systemctl enable nginx >/dev/null
 systemctl reload nginx

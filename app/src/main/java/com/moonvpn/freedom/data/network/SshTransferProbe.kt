@@ -4,6 +4,7 @@ import com.jcraft.jsch.ChannelExec
 import com.jcraft.jsch.Session
 import com.moonvpn.freedom.data.server.ServerConnectionInfo
 import com.moonvpn.freedom.data.ssh.SshSessionFactory
+import com.moonvpn.freedom.data.ssh.SshConnectionPurpose
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.OutputStream
@@ -18,7 +19,14 @@ internal class SshTransferProbe(private val bytes: Int = 1024 * 1024) {
     suspend fun sample(server: ServerConnectionInfo): SshThroughputSample = withContext(Dispatchers.IO) {
         var session: Session? = null
         try {
-            session = SshSessionFactory.connect(server.username, server.password, server.host, server.port, 20_000)
+            session = SshSessionFactory.connect(
+                server.username,
+                server.password,
+                server.host,
+                server.port,
+                20_000,
+                purpose = SshConnectionPurpose.VPN_OPTIMIZATION
+            )
             SshThroughputSample(download(session), upload(session))
         } catch (error: CancellationException) {
             throw error

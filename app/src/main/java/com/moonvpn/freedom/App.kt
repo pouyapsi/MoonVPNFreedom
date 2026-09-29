@@ -5,6 +5,7 @@ import com.moonvpn.freedom.data.auth.AuthSessionRepository
 import com.moonvpn.freedom.data.license.LicenseRepository
 import com.moonvpn.freedom.data.repository.ServerRepository
 import com.moonvpn.freedom.data.ssh.SshHostKeyPolicy
+import com.moonvpn.freedom.data.sync.AccountServerSyncService
 import com.moonvpn.freedom.installer.InstallationCheckpointRepository
 
 class App : Application() {
@@ -22,6 +23,7 @@ class App : Application() {
         AuthSessionRepository.initialize(this)
         SshHostKeyPolicy.initialize(this)
         ServerRepository.initialize(this)
+        AccountServerSyncService.initialize()
         InstallationCheckpointRepository.initialize(this)
 
         // TODO

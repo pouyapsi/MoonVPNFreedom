@@ -26,6 +26,10 @@ from pydantic import BaseModel, Field
 
 from . import mailer
 from . import payments
+from . import domain_quotes
+from . import auth_rate_limit
+from . import support_chat
+from . import account_deletion_requests
 from .moongate_site import builtin_site_enabled
 from .moongate_site import router as moongate_site_router
 
@@ -34,6 +38,7 @@ FREE_VALIDITY_DAYS = 7
 PLUS_VALIDITY_DAYS = 30
 PLUS_PRICE_NANO_TON = 4_000_000_000
 AUTH_SESSION_DAYS = 30
+TEMPORARY_PASSWORD_HOURS = 24
 PACKAGE_NAME = os.getenv("ANDROID_PACKAGE_NAME", "com.moonvpn.freedom")
 DB_PATH = Path(
     os.getenv(
@@ -49,6 +54,7 @@ TON_WALLET = os.getenv(
     "MOONVPN_TON_WALLET",
     "UQDkEMtTVrL9RjaWEdANbp3cSVqLhKFcGRrUPOOuDa2YYk9u",
 )
+TONCENTER_API_KEY = os.getenv("MOONGATE_TONCENTER_API_KEY", "").strip()
 ALLOW_TEST_INTEGRITY = os.getenv("MOONVPN_ALLOW_TEST_INTEGRITY", "false").lower() == "true"
 PERMANENT_PLUS_EMAILS = {
     value.strip().lower()
@@ -58,8 +64,11 @@ PERMANENT_PLUS_EMAILS = {
     ).split(",")
     if value.strip()
 }
+OWNER_EMAIL = os.getenv("MOONVPN_OWNER_EMAIL", "").strip().lower()
 OWNER_USERNAME = os.getenv("MOONVPN_OWNER_USERNAME", "pouya").strip().lower()
 OWNER_PASSWORD_HASH = os.getenv("MOONVPN_OWNER_PASSWORD_HASH", "").strip()
+if OWNER_EMAIL:
+    PERMANENT_PLUS_EMAILS.add(OWNER_EMAIL)
 REQUIRE_EMAIL_VERIFICATION = (
     os.getenv("MOONGATE_REQUIRE_EMAIL_VERIFICATION", "true").strip().lower() == "true"
 )
@@ -76,6 +85,17 @@ RELEASE_DIR = Path(
     os.getenv("MOONGATE_RELEASE_DIR", "/var/lib/moongate-backend/releases")
 ).resolve()
 RELEASE_MAX_BYTES = int(os.getenv("MOONGATE_RELEASE_MAX_BYTES", str(200 * 1024 * 1024)))
+
+# Public app screenshots are administered through the authenticated site panel.
+# They stay outside the web root and are streamed through a narrow endpoint, just
+# like APK releases. SVG is intentionally unsupported because it can execute
+# script when embedded as an image in some browser contexts.
+SCREENSHOT_DIR = Path(
+    os.getenv("MOONGATE_SCREENSHOT_DIR", "/var/lib/moongate-backend/screenshots")
+).resolve()
+SCREENSHOT_MAX_BYTES = int(os.getenv("MOONGATE_SCREENSHOT_MAX_BYTES", str(8 * 1024 * 1024)))
+TELEGRAM_BOT_SERVICE_KEY = os.getenv("MOONGATE_TELEGRAM_BOT_SERVICE_KEY", "").strip()
+TELEGRAM_LINK_TTL_MINUTES = 10
 
 # Verification codes: short window, few attempts, and a floor between two sends so
 # the mail relay cannot be used as an amplifier.
@@ -143,7 +163,7 @@ def verify_token(token: str) -> dict[str, Any]:
             raise ValueError("expired")
         return payload
     except (KeyError, ValueError, json.JSONDecodeError):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or expired entitlement.")
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Account session is invalid or expired.")
 
 
 def hash_password(password: str, *, iterations: int = 310_000) -> str:
@@ -211,6 +231,7 @@ def db():
 
 def initialize_database() -> None:
     with db() as connection:
+        auth_rate_limit.initialize(connection)
         connection.executescript(
             """
             CREATE TABLE IF NOT EXISTS installations (
@@ -283,6 +304,30 @@ def initialize_database() -> None:
                 created_at TEXT NOT NULL,
                 last_login_at TEXT
             );
+            CREATE TABLE IF NOT EXISTS telegram_account_links (
+                user_id TEXT PRIMARY KEY,
+                telegram_id INTEGER NOT NULL UNIQUE,
+                telegram_username TEXT NOT NULL DEFAULT '',
+                telegram_first_name TEXT NOT NULL DEFAULT '',
+                linked_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS telegram_link_codes (
+                user_id TEXT PRIMARY KEY,
+                code_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS account_servers (
+                user_id TEXT NOT NULL,
+                client_id TEXT NOT NULL,
+                encrypted_details TEXT,
+                updated_at TEXT NOT NULL,
+                deleted_at TEXT,
+                PRIMARY KEY (user_id, client_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
             CREATE TABLE IF NOT EXISTS email_verifications (
                 email TEXT PRIMARY KEY,
                 code_hash TEXT NOT NULL,
@@ -315,6 +360,17 @@ def initialize_database() -> None:
                 published_at TEXT NOT NULL,
                 is_current INTEGER NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS app_screenshots (
+                id TEXT PRIMARY KEY,
+                stored_name TEXT NOT NULL UNIQUE,
+                media_type TEXT NOT NULL,
+                size_bytes INTEGER NOT NULL,
+                sha256 TEXT NOT NULL,
+                alt_fa TEXT NOT NULL,
+                alt_en TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                uploaded_at TEXT NOT NULL
+            );
             """
         )
 
@@ -327,6 +383,9 @@ def initialize_database() -> None:
             ("users", "role", "TEXT NOT NULL DEFAULT 'user'"),
             ("users", "email_verified_at", "TEXT"),
             ("users", "disabled_at", "TEXT"),
+            ("users", "must_change_password", "INTEGER NOT NULL DEFAULT 0"),
+            ("users", "temporary_password_expires_at", "TEXT"),
+            ("users", "session_version", "INTEGER NOT NULL DEFAULT 0"),
             ("purchase_orders", "user_id", "TEXT"),
             ("purchase_orders", "method_id", "TEXT"),
             ("purchase_orders", "receipt_path", "TEXT"),
@@ -359,8 +418,11 @@ def initialize_database() -> None:
             """
             CREATE INDEX IF NOT EXISTS purchase_orders_user ON purchase_orders(user_id);
             CREATE INDEX IF NOT EXISTS purchase_orders_status ON purchase_orders(status);
+            CREATE INDEX IF NOT EXISTS account_servers_user ON account_servers(user_id);
             CREATE UNIQUE INDEX IF NOT EXISTS app_releases_one_current
                 ON app_releases(is_current) WHERE is_current = 1;
+            CREATE INDEX IF NOT EXISTS app_screenshots_order
+                ON app_screenshots(sort_order, uploaded_at, id);
             """
         )
 
@@ -390,19 +452,34 @@ def initialize_database() -> None:
                 (default.requires_plus_days, default.kind, default.id),
             )
 
-        if OWNER_PASSWORD_HASH and PERMANENT_PLUS_EMAILS:
-            owner_email = sorted(PERMANENT_PLUS_EMAILS)[0]
-            existing = connection.execute(
+        if OWNER_PASSWORD_HASH and (OWNER_EMAIL or PERMANENT_PLUS_EMAILS):
+            # OWNER_EMAIL removes the old ambiguity when more than one account
+            # has permanent Plus. The fallback preserves existing deployments.
+            owner_email = OWNER_EMAIL or sorted(PERMANENT_PLUS_EMAILS)[0]
+            by_email = connection.execute(
                 "SELECT id FROM users WHERE email=?",
                 (owner_email,),
             ).fetchone()
+            by_username = connection.execute(
+                "SELECT id FROM users WHERE username=?",
+                (OWNER_USERNAME,),
+            ).fetchone()
+            if by_email and by_username and by_email["id"] != by_username["id"]:
+                raise RuntimeError("Owner email and username belong to different accounts")
+            existing = by_email or by_username
             if existing:
                 # The root account is controlled by the protected server
                 # environment. This also makes a credential rotation effective
-                # after a restart without storing plaintext anywhere.
+                # after a restart without storing plaintext anywhere. Matching
+                # the username as a fallback preserves the account id, messages
+                # and orders when the owner changes their email address.
                 connection.execute(
-                    "UPDATE users SET username=?, password_hash=? WHERE id=?",
-                    (OWNER_USERNAME, OWNER_PASSWORD_HASH, existing["id"]),
+                    """UPDATE users
+                       SET email=?, username=?, password_hash=?, role='admin',
+                           email_verified_at=COALESCE(email_verified_at, ?),
+                           disabled_at=NULL
+                       WHERE id=?""",
+                    (owner_email, OWNER_USERNAME, OWNER_PASSWORD_HASH, now_iso, existing["id"]),
                 )
             else:
                 connection.execute(
@@ -426,6 +503,8 @@ def initialize_database() -> None:
                    WHERE email=?""",
                 (now_iso, owner_email),
             )
+        support_chat.initialize(connection)
+        account_deletion_requests.initialize(connection)
 
 
 @app.on_event("startup")
@@ -503,6 +582,11 @@ class UserLoginRequest(BaseModel):
     password: str = Field(min_length=10, max_length=128)
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(min_length=10, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+
 class UserAuthResponse(BaseModel):
     token: str
     user_id: str
@@ -514,6 +598,7 @@ class UserAuthResponse(BaseModel):
     message: str
     role: str = "user"
     plus_tenure_days: int = 0
+    must_change_password: bool = False
 
 
 class VerificationPendingResponse(BaseModel):
@@ -583,6 +668,7 @@ def user_auth_response(
             "sub": user["id"],
             "kind": "account",
             "email": user["email"],
+            "sv": int(user_column(user, "session_version") or 0),
             "exp": int(token_expiry.timestamp()),
         }
     )
@@ -597,6 +683,7 @@ def user_auth_response(
         message=message,
         role=user_role(user),
         plus_tenure_days=plus_tenure_days(connection, user),
+        must_change_password=bool(user_column(user, "must_change_password")),
     )
 
 
@@ -722,6 +809,16 @@ def register_user(
     email = normalize_email(request.email)
     username = normalize_username(request.username)
     validate_account_password(request.password)
+    register_key = auth_rate_limit.identity_key(TOKEN_KEY, "register", email)
+    with db() as connection:
+        wait_seconds = auth_rate_limit.check(connection, "register", register_key, 3, 3600)
+        if wait_seconds:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too many registration requests. Try again later.",
+                headers={"Retry-After": str(wait_seconds)},
+            )
+        auth_rate_limit.record(connection, "register", register_key, 3600)
     if email in PERMANENT_PLUS_EMAILS:
         raise HTTPException(status.HTTP_409_CONFLICT, "This account already exists. Sign in instead.")
     now = utc_now().isoformat()
@@ -823,13 +920,24 @@ def resend_verification_code(request: EmailResendRequest) -> VerificationPending
 def login_user(request: UserLoginRequest) -> UserAuthResponse:
     identifier = request.identifier.strip().lower()
     validate_account_password(request.password)
+    login_key = auth_rate_limit.identity_key(TOKEN_KEY, "login", identifier)
     with db() as connection:
+        wait_seconds = auth_rate_limit.check(connection, "login", login_key, 5, 900)
+        if wait_seconds:
+            raise HTTPException(
+                status.HTTP_429_TOO_MANY_REQUESTS,
+                "Too many sign-in attempts. Try again later.",
+                headers={"Retry-After": str(wait_seconds)},
+            )
         user = connection.execute(
             "SELECT * FROM users WHERE email=? OR username=?",
             (identifier, identifier),
         ).fetchone()
         if not user or not verify_password(request.password, user["password_hash"]):
+            auth_rate_limit.record(connection, "login", login_key, 900)
+            connection.commit()
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Email/username or password is incorrect.")
+        auth_rate_limit.clear(connection, "login", login_key)
         if user_column(user, "disabled_at"):
             raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended. Contact support.")
         if not user_column(user, "email_verified_at"):
@@ -839,6 +947,17 @@ def login_user(request: UserLoginRequest) -> UserAuthResponse:
                 status.HTTP_412_PRECONDITION_FAILED,
                 "Confirm your email address first. Request a new code from the sign-in page.",
             )
+        temporary_expiry = user_column(user, "temporary_password_expires_at")
+        if user_column(user, "must_change_password") and temporary_expiry:
+            try:
+                expired = datetime.fromisoformat(temporary_expiry) <= utc_now()
+            except (TypeError, ValueError):
+                expired = True
+            if expired:
+                raise HTTPException(
+                    status.HTTP_401_UNAUTHORIZED,
+                    "The temporary password has expired. Contact support for a new one.",
+                )
         connection.execute(
             "UPDATE users SET last_login_at=? WHERE id=?",
             (utc_now().isoformat(), user["id"]),
@@ -876,7 +995,302 @@ def load_account(connection: sqlite3.Connection, claims: dict[str, Any]) -> sqli
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This account no longer exists.")
     if user_column(user, "disabled_at"):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended.")
+    if int(claims.get("sv", 0)) != int(user_column(user, "session_version") or 0):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "This account session is no longer valid.")
     return user
+
+
+class TelegramLinkStatus(BaseModel):
+    linked: bool
+    telegram_id: int | None = None
+    telegram_username: str = ""
+    linked_at: str | None = None
+
+
+class TelegramLinkCode(BaseModel):
+    code: str
+    expires_at: str
+
+
+class TelegramLinkRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=32)
+    telegram_id: int
+    username: str = Field(default="", max_length=64)
+    first_name: str = Field(default="", max_length=64)
+
+
+class TelegramLinkedAccount(BaseModel):
+    user_id: str
+    email: str
+    username: str
+    role: str
+    plan: str
+    plus_expires_at: str | None
+
+
+def telegram_code_hash(code: str) -> str:
+    return hmac.new(TOKEN_KEY, f"telegram-link:{code}".encode(), hashlib.sha256).hexdigest()
+
+
+def require_telegram_bot(x_moongate_bot_key: str = Header(default="")) -> None:
+    if not TELEGRAM_BOT_SERVICE_KEY or not hmac.compare_digest(
+        x_moongate_bot_key, TELEGRAM_BOT_SERVICE_KEY
+    ):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Telegram bot authentication required.")
+
+
+def linked_account_response(connection: sqlite3.Connection, user: sqlite3.Row) -> TelegramLinkedAccount:
+    plan, expires_at, _ = account_plan(connection, user)
+    return TelegramLinkedAccount(
+        user_id=user["id"],
+        email=user["email"],
+        username=user["username"],
+        role=user_role(user),
+        plan=plan,
+        plus_expires_at=(
+            datetime.fromtimestamp(expires_at / 1000, timezone.utc).isoformat() if expires_at else None
+        ),
+    )
+
+
+@app.get("/v1/account/telegram-link", response_model=TelegramLinkStatus)
+def telegram_link_status(claims: dict[str, Any] = Depends(require_account)) -> TelegramLinkStatus:
+    with db() as connection:
+        user = load_account(connection, claims)
+        row = connection.execute(
+            "SELECT * FROM telegram_account_links WHERE user_id=?", (user["id"],)
+        ).fetchone()
+        if not row:
+            return TelegramLinkStatus(linked=False)
+        return TelegramLinkStatus(
+            linked=True,
+            telegram_id=int(row["telegram_id"]),
+            telegram_username=row["telegram_username"],
+            linked_at=row["linked_at"],
+        )
+
+
+@app.post("/v1/account/telegram-link/code", response_model=TelegramLinkCode)
+def create_telegram_link_code(
+    claims: dict[str, Any] = Depends(require_account),
+) -> TelegramLinkCode:
+    code = secrets.token_urlsafe(9).replace("-", "").replace("_", "")[:12].upper()
+    now = utc_now()
+    expires = now + timedelta(minutes=TELEGRAM_LINK_TTL_MINUTES)
+    with db() as connection:
+        user = load_account(connection, claims)
+        connection.execute(
+            "DELETE FROM telegram_link_codes WHERE expires_at<=?", (now.isoformat(),)
+        )
+        connection.execute(
+            """INSERT INTO telegram_link_codes (user_id, code_hash, expires_at, created_at)
+               VALUES (?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET code_hash=excluded.code_hash,
+                 expires_at=excluded.expires_at, created_at=excluded.created_at""",
+            (user["id"], telegram_code_hash(code), expires.isoformat(), now.isoformat()),
+        )
+    return TelegramLinkCode(code=code, expires_at=expires.isoformat())
+
+
+@app.delete("/v1/account/telegram-link", status_code=status.HTTP_204_NO_CONTENT)
+def unlink_telegram_account(
+    claims: dict[str, Any] = Depends(require_account),
+) -> Response:
+    with db() as connection:
+        user = load_account(connection, claims)
+        connection.execute("DELETE FROM telegram_account_links WHERE user_id=?", (user["id"],))
+        connection.execute("DELETE FROM telegram_link_codes WHERE user_id=?", (user["id"],))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post(
+    "/v1/integrations/telegram/link",
+    response_model=TelegramLinkedAccount,
+    dependencies=[Depends(require_telegram_bot)],
+)
+def link_telegram_account(request: TelegramLinkRequest) -> TelegramLinkedAccount:
+    now = utc_now()
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM telegram_link_codes WHERE code_hash=?",
+            (telegram_code_hash(request.code.strip().upper()),),
+        ).fetchone()
+        if not row or datetime.fromisoformat(row["expires_at"]) <= now:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "The link code is invalid or expired.")
+        user = connection.execute("SELECT * FROM users WHERE id=?", (row["user_id"],)).fetchone()
+        if not user or user_column(user, "disabled_at"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This account cannot be linked.")
+        connection.execute("DELETE FROM telegram_account_links WHERE telegram_id=?", (request.telegram_id,))
+        connection.execute(
+            """INSERT INTO telegram_account_links
+               (user_id, telegram_id, telegram_username, telegram_first_name, linked_at)
+               VALUES (?, ?, ?, ?, ?)
+               ON CONFLICT(user_id) DO UPDATE SET telegram_id=excluded.telegram_id,
+                 telegram_username=excluded.telegram_username,
+                 telegram_first_name=excluded.telegram_first_name,
+                 linked_at=excluded.linked_at""",
+            (user["id"], request.telegram_id, request.username, request.first_name, now.isoformat()),
+        )
+        connection.execute("DELETE FROM telegram_link_codes WHERE user_id=?", (user["id"],))
+        return linked_account_response(connection, user)
+
+
+@app.get(
+    "/v1/integrations/telegram/users/{telegram_id}",
+    response_model=TelegramLinkedAccount,
+    dependencies=[Depends(require_telegram_bot)],
+)
+def telegram_linked_account(telegram_id: int) -> TelegramLinkedAccount:
+    with db() as connection:
+        user = connection.execute(
+            """SELECT u.* FROM users u JOIN telegram_account_links l ON l.user_id=u.id
+               WHERE l.telegram_id=?""",
+            (telegram_id,),
+        ).fetchone()
+        if not user:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "This Telegram user is not linked.")
+        if user_column(user, "disabled_at"):
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is suspended.")
+        return linked_account_response(connection, user)
+
+
+class AccountServerUpsert(BaseModel):
+    details: dict[str, Any]
+
+
+class AccountServerRecord(BaseModel):
+    client_id: str
+    details: dict[str, Any]
+    updated_at: str
+
+
+class AccountServerSnapshot(BaseModel):
+    servers: list[AccountServerRecord]
+    deleted_ids: list[str]
+
+
+def normalized_client_server_id(value: str) -> str:
+    server_id = value.strip().lower()
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", server_id):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid server identifier.")
+    return server_id
+
+
+def validated_account_server_details(client_id: str, details: dict[str, Any]) -> dict[str, Any]:
+    normalized = dict(details)
+    normalized["id"] = client_id
+    if len(canonical_json(normalized)) > 64 * 1024:
+        raise HTTPException(status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, "Server record is too large.")
+    return normalized
+
+
+@app.get("/v1/account/server-sync", response_model=AccountServerSnapshot)
+def account_server_snapshot(
+    claims: dict[str, Any] = Depends(require_account),
+) -> AccountServerSnapshot:
+    with db() as connection:
+        user = load_account(connection, claims)
+        rows = connection.execute(
+            """SELECT client_id, encrypted_details, updated_at, deleted_at
+               FROM account_servers WHERE user_id=? ORDER BY updated_at ASC""",
+            (user["id"],),
+        ).fetchall()
+        servers = [
+            AccountServerRecord(
+                client_id=row["client_id"],
+                details=decrypt_json(row["encrypted_details"]),
+                updated_at=row["updated_at"],
+            )
+            for row in rows
+            if not row["deleted_at"] and row["encrypted_details"]
+        ]
+        deleted_ids = [row["client_id"] for row in rows if row["deleted_at"]]
+        return AccountServerSnapshot(servers=servers, deleted_ids=deleted_ids)
+
+
+@app.put("/v1/account/servers/{client_id}", response_model=AccountServerRecord)
+def upsert_account_server(
+    client_id: str,
+    request: AccountServerUpsert,
+    claims: dict[str, Any] = Depends(require_account),
+) -> AccountServerRecord:
+    server_id = normalized_client_server_id(client_id)
+    details = validated_account_server_details(server_id, request.details)
+    now = utc_now().isoformat()
+    with db() as connection:
+        user = load_account(connection, claims)
+        existing = connection.execute(
+            "SELECT deleted_at FROM account_servers WHERE user_id=? AND client_id=?",
+            (user["id"], server_id),
+        ).fetchone()
+        if existing and existing["deleted_at"]:
+            raise HTTPException(status.HTTP_409_CONFLICT, "This server was deleted from the account.")
+        if not existing:
+            active_count = connection.execute(
+                "SELECT COUNT(*) FROM account_servers WHERE user_id=? AND deleted_at IS NULL",
+                (user["id"],),
+            ).fetchone()[0]
+            if active_count >= 100:
+                raise HTTPException(status.HTTP_409_CONFLICT, "The account server limit was reached.")
+        encrypted = encrypt_json(details)
+        connection.execute(
+            """INSERT INTO account_servers
+               (user_id, client_id, encrypted_details, updated_at, deleted_at)
+               VALUES (?, ?, ?, ?, NULL)
+               ON CONFLICT(user_id, client_id) DO UPDATE SET
+                 encrypted_details=excluded.encrypted_details,
+                 updated_at=excluded.updated_at
+               WHERE account_servers.deleted_at IS NULL""",
+            (user["id"], server_id, encrypted, now),
+        )
+    return AccountServerRecord(client_id=server_id, details=details, updated_at=now)
+
+
+@app.delete("/v1/account/servers/{client_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_account_server(
+    client_id: str,
+    claims: dict[str, Any] = Depends(require_account),
+) -> Response:
+    server_id = normalized_client_server_id(client_id)
+    now = utc_now().isoformat()
+    with db() as connection:
+        user = load_account(connection, claims)
+        connection.execute(
+            """INSERT INTO account_servers
+               (user_id, client_id, encrypted_details, updated_at, deleted_at)
+               VALUES (?, ?, NULL, ?, ?)
+               ON CONFLICT(user_id, client_id) DO UPDATE SET
+                 encrypted_details=NULL,
+                 updated_at=excluded.updated_at,
+                 deleted_at=excluded.deleted_at""",
+            (user["id"], server_id, now, now),
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.post("/v1/account/change-password", response_model=UserAuthResponse)
+def change_account_password(
+    request: PasswordChangeRequest,
+    claims: dict[str, Any] = Depends(require_account),
+) -> UserAuthResponse:
+    validate_account_password(request.current_password)
+    validate_account_password(request.new_password)
+    if hmac.compare_digest(request.current_password, request.new_password):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Choose a different new password.")
+
+    with db() as connection:
+        user = load_account(connection, claims)
+        if not verify_password(request.current_password, user["password_hash"]):
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, "The current password is incorrect.")
+        connection.execute(
+            """UPDATE users
+               SET password_hash=?, must_change_password=0,
+                   temporary_password_expires_at=NULL, session_version=session_version+1
+               WHERE id=?""",
+            (hash_password(request.new_password), user["id"]),
+        )
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        return user_auth_response(connection, user, "Password changed successfully.")
 
 
 def require_admin(claims: dict[str, Any] = Depends(require_account)) -> dict[str, Any]:
@@ -890,6 +1304,10 @@ def require_admin(claims: dict[str, Any] = Depends(require_account)) -> dict[str
         if user_role(user) != "admin":
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Administrator access required.")
         return {"sub": user["id"], "email": user["email"], "username": user["username"]}
+
+
+app.include_router(support_chat.router(db, require_account, require_admin, load_account))
+app.include_router(account_deletion_requests.router(db, require_account, require_admin, load_account))
 
 
 @app.get(
@@ -1020,6 +1438,7 @@ class PurchaseOrderCreate(BaseModel):
     email: str = Field(min_length=5, max_length=254)
     note: str = Field(default="", max_length=500)
     sku: str | None = Field(default=None, min_length=2, max_length=64)
+    domain_name: str | None = Field(default=None, min_length=3, max_length=127)
 
 
 class ServerPlanResponse(BaseModel):
@@ -1035,6 +1454,15 @@ class ServerPlanResponse(BaseModel):
     provider_usd_price: float
     service_fee_usd: float
     usd_price: float
+
+
+class DomainQuoteResponse(BaseModel):
+    domain_name: str
+    currency: str
+    provider_usd_price: float
+    service_fee_usd: float
+    usd_price: float
+    renewal_usd_price: float
 
 
 class PurchaseOrderResponse(BaseModel):
@@ -1053,7 +1481,7 @@ class PurchaseOrderResponse(BaseModel):
 # Provider plan prices are kept on the server so a modified Android client cannot
 # submit a cheaper value. Values below match the provider catalogue captured on
 # 2026-08-11. The public
-# catalogue and every order apply the same 30 percent service margin. A wallet's
+# catalogue and every order apply the same 20 percent service margin. A wallet's
 # blockchain fee is charged by the wallet on top of the exact order amount.
 SERVER_PLAN_BASE_PRICES: tuple[dict[str, Any], ...] = (
     {"sku": "provm-p1", "provider": "ProVM", "name": "P1", "cpu": 1, "memory_gb": 1, "disk_gb": 20, "traffic": "Free", "locations": ["Germany", "France", "United Kingdom", "Poland", "Canada"], "base_cents": 795},
@@ -1095,7 +1523,7 @@ SERVER_PLAN_BASE_PRICES: tuple[dict[str, Any], ...] = (
 
 
 def customer_server_price_cents(base_cents: int) -> int:
-    return (base_cents * 130 + 99) // 100
+    return (base_cents * 120 + 99) // 100
 
 
 SALE_PLAN_SKUS = frozenset(plan["sku"] for plan in SERVER_PLAN_BASE_PRICES)
@@ -1130,6 +1558,17 @@ def server_plans() -> list[ServerPlanResponse]:
     return sorted(result, key=lambda item: (not item.recommended_for_iran, item.usd_price, item.provider))
 
 
+@app.get("/v1/store/domain-quotes", response_model=list[DomainQuoteResponse])
+def domain_quotes_for_name(name: str) -> list[DomainQuoteResponse]:
+    try:
+        quotes = domain_quotes.cheapest_five(name)
+    except ValueError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+    except domain_quotes.DomainQuoteUnavailable as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+    return [DomainQuoteResponse(**quote.public()) for quote in quotes]
+
+
 def ton_usd_price() -> float:
     response = requests.get(
         "https://api.coingecko.com/api/v3/simple/price",
@@ -1142,6 +1581,27 @@ def ton_usd_price() -> float:
     if not 0.1 <= price <= 1000:
         raise ValueError("GRAM (Toncoin) price is outside the safety range.")
     return price
+
+
+def toncenter_headers() -> dict[str, str]:
+    headers = {"Accept": "application/json", "User-Agent": "MoonGate/1.0"}
+    if TONCENTER_API_KEY:
+        headers["X-API-Key"] = TONCENTER_API_KEY
+    return headers
+
+
+def toncenter_transactions() -> list[dict[str, Any]]:
+    response = requests.get(
+        "https://toncenter.com/api/v2/getTransactions",
+        params={"address": TON_WALLET, "limit": 100, "archival": "true"},
+        timeout=15,
+        headers=toncenter_headers(),
+    )
+    response.raise_for_status()
+    payload = response.json()
+    if payload.get("ok") is not True or not isinstance(payload.get("result"), list):
+        raise ValueError("TON Center returned an invalid transaction response.")
+    return payload["result"]
 
 
 def order_response(row: sqlite3.Row) -> PurchaseOrderResponse:
@@ -1166,10 +1626,6 @@ def create_purchase_order(request: PurchaseOrderCreate) -> PurchaseOrderResponse
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Unsupported product.")
     if "@" not in request.email or "." not in request.email.rsplit("@", 1)[-1]:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid email.")
-    try:
-        price = ton_usd_price()
-    except (requests.RequestException, KeyError, TypeError, ValueError):
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "GRAM (Toncoin) price is temporarily unavailable.")
     if product == "server":
         plan = find_server_plan(request.sku)
         if not plan:
@@ -1179,8 +1635,18 @@ def create_purchase_order(request: PurchaseOrderCreate) -> PurchaseOrderResponse
     else:
         if request.sku:
             raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "A domain order must not include a server plan.")
-        usd_cents = 600
-        stored_note = request.note.strip()
+        try:
+            quote = domain_quotes.quote_selected(request.domain_name or "")
+        except ValueError as error:
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(error)) from error
+        except domain_quotes.DomainQuoteUnavailable as error:
+            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+        usd_cents = quote.total_cents
+        stored_note = f"Domain: {quote.name}\n{request.note.strip()}".strip()
+    try:
+        price = ton_usd_price()
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "GRAM (Toncoin) price is temporarily unavailable.")
     amount_nano = math.ceil((usd_cents / 100) / price * 1_000_000_000)
     now = utc_now()
     expires = now + timedelta(minutes=30)
@@ -1204,15 +1670,10 @@ def create_purchase_order(request: PurchaseOrderCreate) -> PurchaseOrderResponse
 
 
 def find_ton_payment(amount_nano: int, memo: str) -> str | None:
-    response = requests.get(
-        "https://toncenter.com/api/v2/getTransactions",
-        params={"address": TON_WALLET, "limit": 100, "archival": "true"},
-        timeout=15,
-        headers={"Accept": "application/json", "User-Agent": "MoonGate/1.0"},
-    )
-    response.raise_for_status()
-    for transaction in response.json().get("result", []):
+    for transaction in toncenter_transactions():
         incoming = transaction.get("in_msg") or {}
+        if (transaction.get("description") or {}).get("aborted") is True:
+            continue
         if str(incoming.get("message", "")).strip() != memo:
             continue
         if int(incoming.get("value", 0)) < amount_nano:
@@ -1241,18 +1702,13 @@ class PlusVerificationResponse(BaseModel):
 
 
 def verify_exact_ton_transaction(transaction_hash: str, memo: str) -> bool:
-    response = requests.get(
-        "https://toncenter.com/api/v2/getTransactions",
-        params={"address": TON_WALLET, "limit": 100, "archival": "true"},
-        timeout=15,
-        headers={"Accept": "application/json", "User-Agent": "MoonGate/1.0"},
-    )
-    response.raise_for_status()
-    for transaction in response.json().get("result", []):
+    for transaction in toncenter_transactions():
         current_hash = str(transaction.get("transaction_id", {}).get("hash", "")).strip()
         incoming = transaction.get("in_msg") or {}
         if not hmac.compare_digest(current_hash, transaction_hash.strip()):
             continue
+        if (transaction.get("description") or {}).get("aborted") is True:
+            return False
         return (
             str(incoming.get("message", "")).strip() == memo.strip()
             and int(incoming.get("value", 0)) == PLUS_PRICE_NANO_TON
@@ -1526,6 +1982,11 @@ def create_plus_order(
                 if method_id == "ton"
                 else math.ceil((usd_cents / 100) / price * 1_000_000_000)
             )
+            if method_id == "ton":
+                # Plus is priced at exactly 4 TON across the Android app and the
+                # public pricing page. Store its live USD equivalent for honest
+                # receipts and revenue statistics instead of the old $1.99 label.
+                usd_cents = math.ceil((PLUS_PRICE_NANO_TON / 1_000_000_000) * price * 100)
 
         now = utc_now()
         # Manual review needs a human, so a card order stays open far longer than a
@@ -1662,6 +2123,60 @@ def verify_plus_order(
 
 
 # ---------------------------------------------------------------------------
+# Public app screenshots
+# ---------------------------------------------------------------------------
+
+
+class ScreenshotResponse(BaseModel):
+    id: str
+    image_url: str
+    alt_fa: str
+    alt_en: str
+    sort_order: int
+    size_bytes: int
+    uploaded_at: str
+
+
+def screenshot_response(row: sqlite3.Row) -> ScreenshotResponse:
+    return ScreenshotResponse(
+        id=row["id"],
+        image_url=f"/v1/screenshots/{row['id']}/image",
+        alt_fa=row["alt_fa"],
+        alt_en=row["alt_en"],
+        sort_order=row["sort_order"],
+        size_bytes=row["size_bytes"],
+        uploaded_at=row["uploaded_at"],
+    )
+
+
+@app.get("/v1/screenshots", response_model=list[ScreenshotResponse])
+def public_screenshots() -> list[ScreenshotResponse]:
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT * FROM app_screenshots ORDER BY sort_order, uploaded_at, id"
+        ).fetchall()
+    return [screenshot_response(row) for row in rows]
+
+
+@app.get("/v1/screenshots/{screenshot_id}/image", include_in_schema=False)
+def screenshot_image(screenshot_id: str) -> FileResponse:
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM app_screenshots WHERE id=?", (screenshot_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Screenshot not found.")
+    path = (SCREENSHOT_DIR / row["stored_name"]).resolve()
+    if path.parent != SCREENSHOT_DIR or not path.is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "The screenshot file is missing.")
+    return FileResponse(
+        path,
+        media_type=row["media_type"],
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
+
+
+# ---------------------------------------------------------------------------
 # Releases: public download metadata and the admin upload path
 # ---------------------------------------------------------------------------
 
@@ -1759,6 +2274,7 @@ class AdminUserRow(BaseModel):
     plus_expires_at: str | None = None
     plus_tenure_days: int = 0
     orders: int = 0
+    must_change_password: bool = False
 
 
 class AdminUserUpdate(BaseModel):
@@ -1766,6 +2282,21 @@ class AdminUserUpdate(BaseModel):
     disabled: bool | None = None
     verified: bool | None = None
     grant_plus_days: int | None = Field(default=None, ge=0, le=3650)
+
+
+class AdminTemporaryPasswordResponse(BaseModel):
+    user_id: str
+    email: str
+    username: str
+    temporary_password: str
+    expires_at: str
+
+
+def generate_temporary_password() -> str:
+    """Creates an unambiguous password that is safe to copy from the admin panel."""
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    random_part = "".join(secrets.choice(alphabet) for _ in range(16))
+    return f"{random_part[:8]}-{random_part[8:]}!"
 
 
 class AdminOrderRow(BaseModel):
@@ -1891,10 +2422,14 @@ def admin_users(
                 verified=bool(user_column(user, "email_verified_at")),
                 disabled=bool(user_column(user, "disabled_at")),
                 created_at=user["created_at"],
-                last_login_at=user["last_login_at"],
+                # Older databases may predate this optional column.  The
+                # compatibility accessor keeps one legacy row from making the
+                # entire administrator user list fail with a 500 response.
+                last_login_at=user_column(user, "last_login_at"),
                 plus_expires_at=licence["expires_at"] if licence else None,
                 plus_tenure_days=plus_tenure_days(connection, user),
                 orders=order_counts.get(user["id"], 0),
+                must_change_password=bool(user_column(user, "must_change_password")),
             ))
         return result
 
@@ -1956,6 +2491,45 @@ def admin_update_user(
             plus_expires_at=licence["expires_at"] if licence else None,
             plus_tenure_days=plus_tenure_days(connection, user),
             orders=orders,
+            must_change_password=bool(user_column(user, "must_change_password")),
+        )
+
+
+@app.post(
+    "/v1/admin/users/{user_id}/temporary-password",
+    response_model=AdminTemporaryPasswordResponse,
+)
+def admin_create_temporary_password(
+    user_id: str,
+    admin: dict[str, Any] = Depends(require_admin),
+) -> AdminTemporaryPasswordResponse:
+    with db() as connection:
+        user = connection.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
+        if not user:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found.")
+        if user_role(user) != "user" or user["id"] == admin["sub"]:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "Temporary passwords can only be created for customer accounts.",
+            )
+        if user_column(user, "disabled_at"):
+            raise HTTPException(status.HTTP_409_CONFLICT, "Reinstate this account before resetting its password.")
+
+        temporary_password = generate_temporary_password()
+        expires_at = (utc_now() + timedelta(hours=TEMPORARY_PASSWORD_HOURS)).isoformat()
+        connection.execute(
+            """UPDATE users
+               SET password_hash=?, must_change_password=1,
+                   temporary_password_expires_at=?, session_version=session_version+1
+               WHERE id=?""",
+            (hash_password(temporary_password), expires_at, user_id),
+        )
+        return AdminTemporaryPasswordResponse(
+            user_id=user_id,
+            email=user["email"],
+            username=user["username"],
+            temporary_password=temporary_password,
+            expires_at=expires_at,
         )
 
 
@@ -2186,6 +2760,123 @@ def admin_update_payment_method(
             )
         row = method_row(connection, method_id)
         return admin_method_row(row)
+
+
+@app.post("/v1/admin/screenshots", response_model=ScreenshotResponse)
+def admin_upload_screenshot(
+    alt_fa: str = Form(min_length=1, max_length=180),
+    alt_en: str = Form(min_length=1, max_length=180),
+    sort_order: int = Form(default=0, ge=0, le=10000),
+    file: UploadFile = File(...),
+    admin: dict[str, Any] = Depends(require_admin),
+) -> ScreenshotResponse:
+    """Store one safe raster screenshot for the public home-page gallery."""
+    SCREENSHOT_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+    screenshot_id = str(uuid.uuid4())
+    temporary = SCREENSHOT_DIR / f"{screenshot_id}.upload"
+    digest = hashlib.sha256()
+    size = 0
+    try:
+        with temporary.open("wb") as handle:
+            while True:
+                chunk = file.file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > SCREENSHOT_MAX_BYTES:
+                    raise HTTPException(
+                        status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                        f"The image exceeds the {SCREENSHOT_MAX_BYTES // (1024 * 1024)} MB limit.",
+                    )
+                digest.update(chunk)
+                handle.write(chunk)
+    except HTTPException:
+        temporary.unlink(missing_ok=True)
+        raise
+    except OSError as error:
+        temporary.unlink(missing_ok=True)
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR, "The screenshot could not be saved."
+        ) from error
+    finally:
+        file.file.close()
+
+    if size == 0:
+        temporary.unlink(missing_ok=True)
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "The uploaded image is empty.")
+
+    with temporary.open("rb") as handle:
+        signature = handle.read(12)
+    if signature.startswith(b"\x89PNG\r\n\x1a\n"):
+        extension, media_type = ".png", "image/png"
+    elif signature.startswith(b"\xff\xd8\xff"):
+        extension, media_type = ".jpg", "image/jpeg"
+    elif signature.startswith(b"RIFF") and signature[8:12] == b"WEBP":
+        extension, media_type = ".webp", "image/webp"
+    else:
+        temporary.unlink(missing_ok=True)
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "Only PNG, JPEG, and WebP screenshots are supported.",
+        )
+
+    stored_name = f"{screenshot_id}{extension}"
+    target = SCREENSHOT_DIR / stored_name
+    temporary.replace(target)
+    now_iso = utc_now().isoformat()
+    try:
+        with db() as connection:
+            connection.execute(
+                """INSERT INTO app_screenshots
+                   (id, stored_name, media_type, size_bytes, sha256, alt_fa, alt_en,
+                    sort_order, uploaded_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    screenshot_id,
+                    stored_name,
+                    media_type,
+                    size,
+                    digest.hexdigest(),
+                    alt_fa.strip(),
+                    alt_en.strip(),
+                    sort_order,
+                    now_iso,
+                ),
+            )
+            row = connection.execute(
+                "SELECT * FROM app_screenshots WHERE id=?", (screenshot_id,)
+            ).fetchone()
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
+    return screenshot_response(row)
+
+
+@app.get("/v1/admin/screenshots", response_model=list[ScreenshotResponse])
+def admin_screenshots(admin: dict[str, Any] = Depends(require_admin)) -> list[ScreenshotResponse]:
+    return public_screenshots()
+
+
+@app.delete(
+    "/v1/admin/screenshots/{screenshot_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+def admin_delete_screenshot(
+    screenshot_id: str,
+    admin: dict[str, Any] = Depends(require_admin),
+):
+    with db() as connection:
+        row = connection.execute(
+            "SELECT * FROM app_screenshots WHERE id=?", (screenshot_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Screenshot not found.")
+        connection.execute("DELETE FROM app_screenshots WHERE id=?", (screenshot_id,))
+    path = (SCREENSHOT_DIR / row["stored_name"]).resolve()
+    if path.parent == SCREENSHOT_DIR:
+        path.unlink(missing_ok=True)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post("/v1/admin/releases", response_model=ReleaseResponse)

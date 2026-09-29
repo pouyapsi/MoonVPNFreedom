@@ -16,6 +16,8 @@ def main() -> int:
     parser.add_argument("--username", required=True)
     parser.add_argument("--version-name", required=True)
     parser.add_argument("--version-code", type=int, required=True)
+    parser.add_argument("--notes-fa", default="")
+    parser.add_argument("--notes-en", default="")
     args = parser.parse_args()
     password = getpass.getpass("Owner account password: ")
     expected_hash = hashlib.sha256(args.apk.read_bytes()).hexdigest()
@@ -35,8 +37,8 @@ def main() -> int:
             data={
                 "version_name": args.version_name,
                 "version_code": str(args.version_code),
-                "release_notes_fa": "اصلاح تشخیص ساب و قرارداد libXray برای VPN داخلی خودکار.",
-                "release_notes_en": "Fixed subscription import and libXray contract for automatic built-in VPN.",
+                "release_notes_fa": args.notes_fa,
+                "release_notes_en": args.notes_en,
             },
             files={"file": (args.apk.name, source, "application/vnd.android.package-archive")},
             timeout=600,

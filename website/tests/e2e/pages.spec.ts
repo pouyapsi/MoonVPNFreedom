@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { ROUTES } from '../../src/data/routes';
 import { localizePath } from '../../src/i18n/locales';
 import { LOCALES } from '../../src/i18n/locales';
+import { guideBundle } from '../../src/data/guides';
 
 /**
  * Structural checks that must hold on every page in every locale: the document
@@ -72,9 +73,40 @@ test('the current page is marked in the navigation', async ({ page }) => {
   );
 });
 
+test('the compact header menu opens and closes without inline JavaScript', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+
+  const header = page.locator('#site-header');
+  const toggle = page.locator('#nav-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(header).toHaveAttribute('data-nav-open', 'false');
+
+  await toggle.click();
+  await expect(header).toHaveAttribute('data-nav-open', 'true');
+  await expect(page.locator('#site-nav')).toBeVisible();
+
+  await page.keyboard.press('Escape');
+  await expect(header).toHaveAttribute('data-nav-open', 'false');
+});
+
 test('an unknown path serves the 404 page', async ({ page }) => {
   const response = await page.goto('/no-such-page');
   // `astro preview` returns 404 with the built 404 document.
   expect(response?.status()).toBe(404);
   await expect(page.locator('h1')).toBeVisible();
 });
+
+for (const locale of LOCALES) {
+  const guide = guideBundle(locale).guides[0];
+  const path = localizePath(locale, `guides/${guide.slug}`);
+
+  test(`${path} exposes article metadata and structured data`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.locator('h1')).toHaveText(guide.heading);
+    await expect(page.locator('meta[property="og:type"]')).toHaveAttribute('content', 'article');
+    // TechArticle, BreadcrumbList, and the visible FAQ are each represented once.
+    await expect(page.locator('script[type="application/ld+json"]')).toHaveCount(3);
+    await expect(page.locator('.breadcrumbs')).toBeVisible();
+  });
+}

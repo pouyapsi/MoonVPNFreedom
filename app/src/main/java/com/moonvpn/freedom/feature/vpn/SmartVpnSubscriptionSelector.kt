@@ -26,8 +26,8 @@ internal fun SmartVpnSubscriptionSelector(
         Text(localText("ساب ذخیره‌شده", "Saved subscription"))
         if (entries.isEmpty()) {
             Text(localText(
-                "ابتدا یک ساب را در بخش بررسی و بهینه‌سازی ذخیره کنید.",
-                "Save a subscription in Check and optimize first."
+                "هنوز سابی ذخیره نشده است؛ از کادر زیر وارد کنید.",
+                "No subscription is saved yet; enter one below."
             ))
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
